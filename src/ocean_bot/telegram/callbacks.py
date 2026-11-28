@@ -10,6 +10,7 @@ _PREFIXES = {
     "cancel.confirm": "ce",
     "history.page": "history:page",
     "result.view": "result:view",
+    "result.facets": "rf",
     "result.delete": "result:delete",
     "result.confirm": "result:confirm",
 }

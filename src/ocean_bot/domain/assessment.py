@@ -123,22 +123,28 @@ class Assessment:
         self._require_active()
         return replace(self, status=AssessmentStatus.EXPIRED, updated_at=now)
 
-    def view(self, questionnaire: Questionnaire) -> AssessmentView:
-        self._require_questionnaire(questionnaire)
+    def view(self, questionnaire: Questionnaire | None) -> AssessmentView:
+        if questionnaire is None:
+            if self.status is not AssessmentStatus.COMPLETED:
+                raise AssessmentStateError("Questionnaire version is unavailable")
+        else:
+            self._require_questionnaire(questionnaire)
         current = (
             questionnaire.items[len(self.answers)].id
-            if self.status is AssessmentStatus.ACTIVE
+            if questionnaire is not None
+            and self.status is AssessmentStatus.ACTIVE
             and len(self.answers) < len(questionnaire.items)
             else None
         )
+        answered_count = len(self.answers)
         return AssessmentView(
             id=self.id,
             questionnaire_id=self.questionnaire_id,
             questionnaire_version=self.questionnaire_version,
             status=self.status,
             current_item_id=current,
-            answered_count=len(self.answers),
-            total_items=len(questionnaire.items),
+            answered_count=answered_count,
+            total_items=len(questionnaire.items) if questionnaire is not None else answered_count,
             scores=self.score_map,
             facet_scores=self.facet_score_map,
             started_at=self.started_at,

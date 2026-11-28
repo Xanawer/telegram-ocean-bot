@@ -3,7 +3,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
-from datetime import datetime
+from datetime import UTC, datetime
 from enum import StrEnum
 from html import escape
 
@@ -91,11 +91,6 @@ _REFLECTIONS = {
     Trait.AGREEABLENESS: "How do you balance cooperation with your own boundaries?",
     Trait.NEUROTICISM: "What situations tend to intensify or settle your emotions?",
 }
-
-
-def _score_bar(score: float, width: int = 10) -> str:
-    filled = min(width, max(0, int(score / 5 * width + 0.5)))
-    return "█" * filled + "░" * (width - filled)
 
 
 def _progress_bar(current: int, total: int, width: int = 10) -> str:
@@ -240,7 +235,7 @@ class AssessmentInteraction:
                 {"questionnaire_id": assessment.questionnaire_id},
             )
         reply = (
-            self._result_reply(assessment, Delivery.EDIT, include_delete=False)
+            self._result_reply(assessment, Delivery.EDIT)
             if assessment.status is AssessmentStatus.COMPLETED
             else self._question_reply(assessment, Delivery.EDIT)
         )
@@ -357,41 +352,56 @@ class AssessmentInteraction:
         history = await self._assessments.history(telegram_user_id)
         if not history:
             return self._send("No completed assessments yet. Use /test to begin.")
-        replies = [self._result_reply(history[0], include_delete=True)]
-        if len(history) > 1:
-            replies.append(self._history_reply(history[1:], 0))
-        return InteractionOutcome(tuple(replies))
+        return InteractionOutcome((self._result_reply(history[0]),))
 
     async def history_page(self, telegram_user_id: int, page: int) -> InteractionOutcome:
-        history = (await self._assessments.history(telegram_user_id))[1:]
-        if not history:
-            return self._alert("No earlier results")
-        return InteractionOutcome((self._history_reply(history, page, Delivery.EDIT),))
+        history = await self._assessments.history(telegram_user_id)
+        return InteractionOutcome((self._history_reply(history, page),))
 
-    async def view_result(self, telegram_user_id: int, assessment_id: str) -> InteractionOutcome:
+    async def view_result(
+        self, telegram_user_id: int, assessment_id: str, facet_group: str | None = None
+    ) -> InteractionOutcome:
         try:
-            result = await self._assessments.get(telegram_user_id, assessment_id)
-        except AssessmentNotFound as error:
+            result = await self._saved_result(telegram_user_id, assessment_id)
+        except AssessmentNotFound:
+            return await self.history_page(telegram_user_id, 0)
+        except StorageUnavailable as error:
             return self._alert(str(error))
-        if result.status is not AssessmentStatus.COMPLETED:
-            return self._alert("Result is unavailable")
-        return InteractionOutcome((self._result_reply(result, Delivery.REPLY, True),))
+        if facet_group is None:
+            reply = self._result_reply(result, Delivery.EDIT)
+        else:
+            facets = self._facet_groups(result).get(facet_group)
+            if facets is None:
+                return self._alert("These facet scores are unavailable.")
+            reply = self._facet_reply(result, facet_group, facets)
+        return InteractionOutcome((reply,))
 
-    def request_result_delete(self, assessment_id: str) -> InteractionOutcome:
+    async def request_result_delete(
+        self, telegram_user_id: int, assessment_id: str
+    ) -> InteractionOutcome:
+        try:
+            result = await self._saved_result(telegram_user_id, assessment_id)
+        except AssessmentNotFound:
+            return await self.history_page(telegram_user_id, 0)
+        except StorageUnavailable as error:
+            return self._alert(str(error))
         buttons = (
             (
+                InteractionButton("Keep", CallbackIntent("result.view", (assessment_id,))),
                 InteractionButton(
                     "Delete result", CallbackIntent("result.confirm", (assessment_id,))
                 ),
-                InteractionButton("Keep", CallbackIntent("result.keep")),
             ),
         )
         return InteractionOutcome(
             (
                 InteractionReply(
-                    "Delete this completed result permanently?",
+                    f"<b>Delete this saved result?</b>\n\n{self._result_identity(result)}"
+                    "\n\nThis permanently deletes the stored result and its answers. "
+                    "Earlier Telegram messages and downloaded exports stay with you.",
                     buttons,
-                    Delivery.REPLY,
+                    Delivery.EDIT,
+                    TextFormat.HTML,
                 ),
             )
         )
@@ -401,12 +411,25 @@ class AssessmentInteraction:
     ) -> InteractionOutcome:
         try:
             await self._assessments.delete_assessment(telegram_user_id, assessment_id)
-        except (AssessmentNotFound, StaleInput, StorageUnavailable) as error:
+        except AssessmentNotFound:
+            return await self.history_page(telegram_user_id, 0)
+        except (StaleInput, StorageUnavailable) as error:
             return self._alert(str(error))
-        return self._edit("Result deleted.")
+        try:
+            history = await self._assessments.history(telegram_user_id)
+        except StorageUnavailable:
+            return self._edit("Result deleted. Use /results to refresh saved results.")
+        reply = self._history_reply(history, 0, notice="Result deleted.")
+        return InteractionOutcome((reply,))
 
     def keep_result(self) -> InteractionOutcome:
-        return self._edit("Result kept.")
+        return self._edit("Result kept. Use /results to see your saved results.")
+
+    async def _saved_result(self, telegram_user_id: int, assessment_id: str) -> AssessmentView:
+        result = await self._assessments.get(telegram_user_id, assessment_id)
+        if result.status is not AssessmentStatus.COMPLETED:
+            raise AssessmentNotFound("Result is unavailable")
+        return result
 
     def _privacy_reply(self) -> InteractionReply:
         buttons = (
@@ -487,100 +510,127 @@ class AssessmentInteraction:
         )
 
     def _result_reply(
-        self,
-        assessment: AssessmentView,
-        delivery: Delivery = Delivery.SEND,
-        include_delete: bool = False,
+        self, assessment: AssessmentView, delivery: Delivery = Delivery.SEND
     ) -> InteractionReply:
-        questionnaire = self._questionnaires[assessment.questionnaire_id]
-        if assessment.status is not AssessmentStatus.COMPLETED:
-            raise ValueError("Only completed assessments have results")
-        score_lines: list[str] = []
-        for trait in Trait:
-            if trait not in assessment.scores:
-                continue
-            score = assessment.scores[trait]
-            score_lines.extend(
-                (
-                    f"<b>{_TRAIT_LABELS[trait]}</b>  {score:.2f} / 5",
-                    f"<code>{_score_bar(score)}</code>",
-                )
-            )
-        if assessment.facet_scores:
-            score_lines.extend(("", "<b>Facet details</b>"))
-            for trait in Trait:
-                facets = dict.fromkeys(
-                    item.facet
-                    for item in questionnaire.items
-                    if item.trait is trait and item.facet is not None
-                )
-                if facets:
-                    score_lines.append(f"<i>{_TRAIT_LABELS[trait]}</i>")
-                    score_lines.extend(
-                        f"• {escape(facet)}: {assessment.facet_scores[facet]:.2f} / 5"
-                        for facet in facets
-                    )
+        score_lines = [
+            f"<b>{_TRAIT_LABELS[trait]}</b>  {assessment.scores[trait]:.2f} / 5"
+            for trait in Trait
+            if trait in assessment.scores
+        ]
         prompts = [_REFLECTIONS[trait] for trait in Trait if trait in assessment.scores][:2]
-        completed = ""
-        if assessment.completed_at:
-            completed_date = assessment.completed_at.date()
-            completed = f"{completed_date.day} {completed_date.strftime('%b %Y')}"
         text = "\n".join(
             [
-                f"<b>{escape(questionnaire.title)} results</b>",
-                f"<i>{completed}</i>",
+                "<b>Big Five results</b>",
+                self._result_identity(assessment),
                 "",
-                "<b>Trait scores</b>",
                 *score_lines,
                 "",
-                (
-                    "<i>Population percentiles are not shown because this assessment "
-                    "does not yet include a compatible, documented benchmark.</i>"
-                ),
+                "Each score averages your scored answers for that trait on a 1–5 scale. "
+                "Higher scores suggest more of that trait. Population percentiles are not shown.",
                 "",
                 "<b>Questions for reflection</b>",
-                *(f"{index}. {prompt}" for index, prompt in enumerate(prompts, start=1)),
+                *(f"• {prompt}" for prompt in prompts),
                 "",
-                (
-                    "<i>For self-reflection and entertainment only. "
-                    "This is not a clinical assessment.</i>"
+                "<i>For self-reflection only. This is not a clinical assessment.</i>",
+            ]
+        )
+        facet_buttons = tuple(
+            (
+                InteractionButton(
+                    f"{_TRAIT_LABELS[Trait(group)]} facets" if group != "other" else "Saved facets",
+                    CallbackIntent("result.facets", (assessment.id, group)),
                 ),
+            )
+            for group in self._facet_groups(assessment)
+        )
+        buttons = (
+            *facet_buttons,
+            (InteractionButton("Saved results", CallbackIntent("history.page", ("0",))),),
+            (
+                InteractionButton(
+                    "Delete this result", CallbackIntent("result.delete", (assessment.id,))
+                ),
+            ),
+        )
+        return InteractionReply(text, buttons, delivery, TextFormat.HTML)
+
+    def _facet_groups(self, assessment: AssessmentView) -> dict[str, dict[str, float]]:
+        remaining = dict(assessment.facet_scores)
+        groups: dict[str, dict[str, float]] = {}
+        questionnaire = self._matching_questionnaire(assessment)
+        if questionnaire is not None:
+            for item in questionnaire.items:
+                if item.facet is not None and item.facet in remaining:
+                    groups.setdefault(item.trait.value, {})[item.facet] = remaining.pop(item.facet)
+        if remaining:
+            groups["other"] = remaining
+        return groups
+
+    def _facet_reply(
+        self, assessment: AssessmentView, group: str, facets: Mapping[str, float]
+    ) -> InteractionReply:
+        label = "Saved facets" if group == "other" else f"{_TRAIT_LABELS[Trait(group)]} facets"
+        text = "\n".join(
+            [
+                f"<b>{label}</b>",
+                self._result_identity(assessment),
+                "",
+                *(f"• {escape(name)}: {score:.2f} / 5" for name, score in facets.items()),
             ]
         )
         buttons = (
             (
-                (
-                    InteractionButton(
-                        "Delete this result",
-                        CallbackIntent("result.delete", (assessment.id,)),
-                    ),
+                InteractionButton(
+                    "Back to summary", CallbackIntent("result.view", (assessment.id,))
                 ),
-            )
-            if include_delete
-            else ()
+            ),
         )
-        return InteractionReply(text, buttons, delivery, TextFormat.HTML)
+        return InteractionReply(text, buttons, Delivery.EDIT, TextFormat.HTML)
+
+    def _matching_questionnaire(self, assessment: AssessmentView) -> Questionnaire | None:
+        questionnaire = self._questionnaires.get(assessment.questionnaire_id)
+        if questionnaire is not None and questionnaire.version == assessment.questionnaire_version:
+            return questionnaire
+        return None
+
+    def _result_identity(self, assessment: AssessmentView) -> str:
+        questionnaire = self._matching_questionnaire(assessment)
+        title = (
+            questionnaire.title
+            if questionnaire is not None
+            else f"{assessment.questionnaire_id} ({assessment.questionnaire_version})"
+        )
+        completed = (
+            assessment.completed_at.astimezone(UTC).strftime("%d %b %Y, %H:%M:%S UTC")
+            if assessment.completed_at is not None
+            else "Completion time unavailable"
+        )
+        return f"{escape(title)} · {completed}\n<code>{escape(assessment.id)}</code>"
 
     def _history_reply(
-        self,
-        history: list[AssessmentView],
-        page: int,
-        delivery: Delivery = Delivery.SEND,
+        self, history: list[AssessmentView], page: int, notice: str | None = None
     ) -> InteractionReply:
-        page_size = 5
-        page_count = max(1, (len(history) + page_size - 1) // page_size)
-        page = min(max(page, 0), page_count - 1)
-        visible = history[page * page_size : (page + 1) * page_size]
-        rows: list[tuple[InteractionButton, ...]] = [
-            (
-                InteractionButton(
-                    f"View {view.started_at.date().isoformat()} "
-                    f"{self._questionnaires[view.questionnaire_id].title}",
-                    CallbackIntent("result.view", (view.id,)),
-                ),
-                InteractionButton("Delete", CallbackIntent("result.delete", (view.id,))),
+        heading = f"{notice}\n\n<b>Saved results</b>" if notice else "<b>Saved results</b>"
+        if not history:
+            return InteractionReply(
+                f"{heading}\nNo completed assessments yet. Use /test to begin.",
+                delivery=Delivery.EDIT,
+                text_format=TextFormat.HTML,
             )
-            for view in visible
+        page_size = 5
+        page_count = (len(history) + page_size - 1) // page_size
+        page = min(max(page, 0), page_count - 1)
+        first = page * page_size
+        visible = list(enumerate(history[first : first + page_size], start=first + 1))
+        text = "\n\n".join(
+            [
+                f"{heading} · Page {page + 1} of {page_count}",
+                *(f"<b>{index}.</b> {self._result_identity(view)}" for index, view in visible),
+            ]
+        )
+        rows: list[tuple[InteractionButton, ...]] = [
+            (InteractionButton(f"View result {index}", CallbackIntent("result.view", (view.id,))),)
+            for index, view in visible
         ]
         navigation: list[InteractionButton] = []
         if page > 0:
@@ -593,11 +643,7 @@ class AssessmentInteraction:
             )
         if navigation:
             rows.append(tuple(navigation))
-        return InteractionReply(
-            f"Earlier results - page {page + 1} of {page_count}",
-            tuple(rows),
-            delivery,
-        )
+        return InteractionReply(text, tuple(rows), Delivery.EDIT, TextFormat.HTML)
 
     async def _record(
         self,

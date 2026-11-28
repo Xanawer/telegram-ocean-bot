@@ -156,6 +156,13 @@ class AssessmentService:
 
     async def history(self, telegram_user_id: int) -> list[AssessmentView]:
         assessments = await self._repository.list_completed(telegram_user_id)
+        assessments.sort(
+            key=lambda stored: (
+                stored.assessment.completed_at or stored.assessment.updated_at,
+                stored.assessment.id,
+            ),
+            reverse=True,
+        )
         return [self._view(stored.assessment) for stored in assessments]
 
     async def get(self, telegram_user_id: int, assessment_id: str) -> AssessmentView:
@@ -263,6 +270,8 @@ class AssessmentService:
         return questionnaire
 
     def _view(self, assessment: Assessment) -> AssessmentView:
+        if assessment.status is AssessmentStatus.COMPLETED:
+            return assessment.view(None)
         try:
             return assessment.view(self._questionnaire_for(assessment))
         except AssessmentStateError as error:

@@ -115,7 +115,7 @@ async def test_admin_stats_are_allowlisted() -> None:
     analytics.stats.assert_not_awaited()
 
 
-async def test_results_outcome_exposes_delete_for_older_results() -> None:
+async def test_results_keep_deletion_in_detail_for_older_results() -> None:
     questionnaire = Questionnaire(
         "quick",
         "1",
@@ -135,9 +135,21 @@ async def test_results_outcome_exposes_delete_for_older_results() -> None:
 
     outcome = await interaction.results(42)
 
-    assert len(outcome.replies) == 2
-    older_delete = outcome.replies[1].buttons[0][1].intent
-    assert older_delete == CallbackIntent("result.delete", (first_answer.values[0],))
+    latest = outcome.replies[0]
+    assert second_answer.values[0] in latest.text
+    history_button = next(
+        button for row in latest.buttons for button in row if button.text == "Saved results"
+    )
+    page = await interaction.history_page(42, int(history_button.intent.values[0]))
+    assert all(
+        button.intent.action != "result.delete" for row in page.replies[0].buttons for button in row
+    )
+    older_view = page.replies[0].buttons[1][0].intent
+    assert older_view == CallbackIntent("result.view", (first_answer.values[0],))
+    older = await interaction.view_result(42, *older_view.values)
+    assert CallbackIntent("result.delete", (first_answer.values[0],)) in {
+        button.intent for row in older.replies[0].buttons for button in row
+    }
 
 
 def test_callback_codec_round_trips_transport_formats() -> None:
@@ -148,6 +160,7 @@ def test_callback_codec_round_trips_transport_formats() -> None:
         CallbackIntent("cancel", ("assessment",)): "c:assessment",
         CallbackIntent("history.page", ("2",)): "history:page:2",
         CallbackIntent("result.view", ("assessment",)): "result:view:assessment",
+        CallbackIntent("result.facets", ("assessment", "openness")): "rf:assessment:openness",
         CallbackIntent("result.delete", ("assessment",)): "result:delete:assessment",
         CallbackIntent("result.confirm", ("assessment",)): "result:confirm:assessment",
         CallbackIntent("result.keep"): "result:keep",

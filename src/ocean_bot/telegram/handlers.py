@@ -198,8 +198,11 @@ async def _dispatch_callback(
         return await interaction.history_page(user_id, int(_single_value(intent)))
     if intent.action == "result.view":
         return await interaction.view_result(user_id, _single_value(intent))
+    if intent.action == "result.facets":
+        assessment_id, group = _values(intent, 2)
+        return await interaction.view_result(user_id, assessment_id, group)
     if intent.action == "result.delete":
-        return interaction.request_result_delete(_single_value(intent))
+        return await interaction.request_result_delete(user_id, _single_value(intent))
     if intent.action == "result.confirm":
         return await interaction.confirm_result_delete(user_id, _single_value(intent))
     if intent.action == "result.keep":
