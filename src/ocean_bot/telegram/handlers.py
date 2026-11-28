@@ -7,6 +7,7 @@ from time import perf_counter
 
 from aiogram import F, Router
 from aiogram.enums import ChatType, ParseMode
+from aiogram.exceptions import TelegramBadRequest
 from aiogram.filters import Command, CommandStart
 from aiogram.types import (
     BufferedInputFile,
@@ -325,15 +326,19 @@ async def _deliver_callback(
         for reply in outcome.replies:
             markup = _markup(reply)
             if reply.delivery is Delivery.EDIT:
-                await _message_delivery.call(
-                    partial(
-                        callback.message.edit_text,
-                        reply.text,
-                        reply_markup=markup,
-                        parse_mode=_parse_mode(reply),
-                    ),
-                    "message.edit_text",
-                )
+                try:
+                    await _message_delivery.call(
+                        partial(
+                            callback.message.edit_text,
+                            reply.text,
+                            reply_markup=markup,
+                            parse_mode=_parse_mode(reply),
+                        ),
+                        "message.edit_text",
+                    )
+                except TelegramBadRequest as error:
+                    if not error.message.startswith("Bad Request: message is not modified"):
+                        raise
             elif reply.delivery is Delivery.REPLY:
                 await _message_delivery.call(
                     partial(

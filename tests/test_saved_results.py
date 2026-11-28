@@ -5,6 +5,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 from aiogram import Bot, Dispatcher
+from aiogram.exceptions import TelegramBadRequest
 from aiogram.types import Update
 from sqlalchemy.ext.asyncio import create_async_engine
 
@@ -118,10 +119,25 @@ async def test_same_day_results_delete_in_place_and_history_matches_export(
         assert first_identity in history.text
         assert f"Quick · 02 Jan 2026, 00:00:00 UTC\n<code>{second.id}</code>" in history.text
 
-        detail_text, detail_buttons = await tap(encode_callback(_view_button(history, first.id)))
+        view = encode_callback(_view_button(history, first.id))
+        detail_text, detail_buttons = await tap(view)
         assert first_identity in detail_text
         assert "2.00 / 5" in detail_text
         delete = detail_buttons["Delete this result"]
+
+        def reject_edit(operation, _action):
+            raise TelegramBadRequest(method=operation(), message=rejection)
+
+        message_delivery.call.side_effect = reject_edit
+        rejection = (
+            "Bad Request: message is not modified: "
+            "specified new message content and reply markup are exactly the same"
+        )
+        await tap(view)
+        rejection = "Bad Request: message can't be edited"
+        with pytest.raises(TelegramBadRequest, match="message can't be edited"):
+            await tap(view)
+        message_delivery.call.side_effect = None
 
         confirmation, buttons = await tap(delete)
         assert first_identity in confirmation
