@@ -57,10 +57,19 @@ def create_router() -> Router:
     router.message.register(privacy_command, Command("privacy"))
     router.message.register(help_command, Command("help"))
     router.message.register(admin_stats_command, Command("admin_stats"))
+    router.message.register(private_text_hint, F.chat.type == ChatType.PRIVATE, F.text)
     router.callback_query.register(handle_callback, F.message.chat.type == ChatType.PRIVATE)
     # Anything else, including inline-mode callbacks that carry no message, is refused.
     router.callback_query.register(private_callback_required)
     return router
+
+
+async def private_text_hint(message: Message) -> None:
+    if (message.text or "").strip() in {"1", "2", "3", "4", "5"}:
+        text = "Tap an answer button below the question. Use /test to reopen your current question."
+    else:
+        text = "Use /test to start or resume an assessment, or /help to see the available commands."
+    await _message_delivery.call(partial(message.answer, text), "message.answer")
 
 
 async def private_chat_required(message: Message) -> None:

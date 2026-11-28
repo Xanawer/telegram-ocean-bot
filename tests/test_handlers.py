@@ -225,7 +225,7 @@ async def test_repeated_back_callback_removes_only_one_answer() -> None:
     assessment_id = outcome.replies[0].buttons[0][0].intent.values[0]
     for item_id in ("e1", "e2", "e3"):
         outcome = await interaction.answer(42, assessment_id, item_id, 3, now)
-    back = outcome.replies[0].buttons[1][0].intent
+    back = outcome.replies[0].buttons[-1][0].intent
     assert back == CallbackIntent("back", (assessment_id, "3"))
 
     first = await interaction.back(42, assessment_id, now, int(back.values[1]))
@@ -324,3 +324,20 @@ async def test_commands_hold_the_users_action_lock(monkeypatch: pytest.MonkeyPat
     await dispatcher.feed_update(Bot("123456:test-token"), _update("private", "/export"))
 
     assert held == [True]
+
+
+@pytest.mark.parametrize("text, hint", [("4", "Tap an answer button"), ("/unknown", "/help")])
+async def test_unhandled_private_text_explains_next_action(
+    text: str, hint: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    delivery = SimpleNamespace(call=AsyncMock())
+    monkeypatch.setattr(handlers, "_message_delivery", delivery)
+    dispatcher = Dispatcher()
+    dispatcher.include_router(handlers.create_router())
+    bot = Bot("123456:test-token")
+
+    await dispatcher.feed_update(bot, _update("private", text))
+    assert hint in delivery.call.await_args.args[0].args[0]
+    delivery.call.reset_mock()
+    await dispatcher.feed_update(bot, _update("group", text))
+    delivery.call.assert_not_awaited()

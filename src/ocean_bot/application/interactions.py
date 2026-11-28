@@ -77,11 +77,10 @@ _TRAIT_LABELS = {
     Trait.AGREEABLENESS: "Agreeableness",
     Trait.NEUROTICISM: "Neuroticism",
 }
-_QUESTIONNAIRE_ORDER = ("mini-ipip-20", "ipip-50", "ipip-120")
-_ESTIMATED_MINUTES = {
-    "mini-ipip-20": "3-5 min",
-    "ipip-50": "8-12 min",
-    "ipip-120": "18-25 min",
+_MODE_CHOICES = {
+    "mini-ipip-20": ("Quick", "3-5 min", "Recommended for a first look at the five traits."),
+    "ipip-50": ("Detailed", "8-12 min", "More questions about the same five traits."),
+    "ipip-120": ("Facet profile", "18-25 min", "Includes six facets for each trait."),
 }
 
 _REFLECTIONS = {
@@ -356,22 +355,15 @@ class AssessmentInteraction:
 
     def _mode_reply(self, delivery: Delivery = Delivery.SEND) -> InteractionReply:
         rows: list[tuple[InteractionButton, ...]] = []
-        for questionnaire_id in _QUESTIONNAIRE_ORDER:
+        descriptions = ["Choose an assessment"]
+        for questionnaire_id, (label, duration, detail) in _MODE_CHOICES.items():
             questionnaire = self._questionnaires.get(questionnaire_id)
             if questionnaire is None:
                 continue
-            minutes = _ESTIMATED_MINUTES.get(questionnaire_id, "")
-            recommended = " (recommended)" if len(questionnaire.items) == 20 else ""
-            rows.append(
-                (
-                    InteractionButton(
-                        f"{questionnaire.title} - {len(questionnaire.items)} questions, "
-                        f"{minutes}{recommended}",
-                        CallbackIntent("mode", (questionnaire.id,)),
-                    ),
-                )
-            )
-        return InteractionReply("Choose an assessment:", tuple(rows), delivery)
+            count = len(questionnaire.items)
+            descriptions.append(f"{label} · {count} questions · {duration}\n{detail}")
+            rows.append((InteractionButton(label, CallbackIntent("mode", (questionnaire.id,))),))
+        return InteractionReply("\n\n".join(descriptions), tuple(rows), delivery)
 
     def _question_reply(
         self,
@@ -400,21 +392,19 @@ class AssessmentInteraction:
                 "Strongly agree",
             )
         )
-        scale = "\n".join(
-            f"<code>{value}</code> {label}" for value, label in enumerate(scale_labels, start=1)
-        )
         text = (
             f"<b>Question {progress} of {assessment.total_items}</b>\n"
             f"<code>{_progress_bar(progress, assessment.total_items)}</code>\n\n"
-            f"<b>{escape(item.text)}</b>\n\n"
-            f"{scale}"
+            f"<b>{escape(item.text)}</b>"
         )
         answers = tuple(
-            InteractionButton(
-                str(value),
-                CallbackIntent("answer", (assessment.id, item.id, str(value))),
+            (
+                InteractionButton(
+                    f"{value} · {label}",
+                    CallbackIntent("answer", (assessment.id, item.id, str(value))),
+                ),
             )
-            for value in range(1, 6)
+            for value, label in enumerate(scale_labels, start=1)
         )
         navigation: list[InteractionButton] = []
         if assessment.answered_count:
@@ -427,7 +417,7 @@ class AssessmentInteraction:
         navigation.append(InteractionButton("Cancel", CallbackIntent("cancel", (assessment.id,))))
         return InteractionReply(
             text,
-            (answers, tuple(navigation)),
+            (*answers, tuple(navigation)),
             delivery,
             TextFormat.HTML,
         )
