@@ -43,21 +43,26 @@ async def test_question_outcome_has_progress_scale_and_bounded_callbacks() -> No
     assert "<b>Question 1 of 2</b>" in reply.text
     assert "<code>█████░░░░░</code>" in reply.text
     assert "<b>I start conversations.</b>" in reply.text
-    assert "<code>1</code> Strongly disagree" in reply.text
-    assert "<code>5</code> Strongly agree" in reply.text
-    assert [button.text for button in reply.buttons[0]] == ["1", "2", "3", "4", "5"]
-    assert [button.text for button in reply.buttons[1]] == ["Cancel"]
-    assert all(len(encode_callback(button.intent).encode()) <= 64 for button in reply.buttons[0])
+    assert [row[0].text for row in reply.buttons[:-1]] == [
+        "1 · Strongly disagree",
+        "2 · Disagree",
+        "3 · Neutral",
+        "4 · Agree",
+        "5 · Strongly agree",
+    ]
+    assert all(len(row) == 1 for row in reply.buttons[:-1])
+    assert [button.text for button in reply.buttons[-1]] == ["Cancel"]
+    assert all(len(encode_callback(row[0].intent).encode()) <= 64 for row in reply.buttons)
 
     second = await interaction.answer(
         42,
-        reply.buttons[0][2].intent.values[0],
-        reply.buttons[0][2].intent.values[1],
+        reply.buttons[2][0].intent.values[0],
+        reply.buttons[2][0].intent.values[1],
         3,
         now,
     )
 
-    assert [button.text for button in second.replies[0].buttons[1]] == ["← Back", "Cancel"]
+    assert [button.text for button in second.replies[0].buttons[-1]] == ["← Back", "Cancel"]
 
 
 async def test_completed_result_is_self_contained_and_non_clinical() -> None:
@@ -71,7 +76,7 @@ async def test_completed_result_is_self_contained_and_non_clinical() -> None:
     now = datetime(2026, 1, 1, tzinfo=UTC)
     await interaction.accept_consent(42, "en", now)
     started = await interaction.choose_mode(42, "quick", now)
-    answer_intent = started.replies[0].buttons[0][-1].intent
+    answer_intent = started.replies[0].buttons[-2][0].intent
 
     completed = await interaction.answer(
         42,
@@ -112,8 +117,9 @@ async def test_mode_picker_advertises_the_ipip_neo_120_suite() -> None:
         ("ipip-50",),
         ("ipip-120",),
     ]
-    assert "120 questions, 18-25 min" in buttons[-1].text
+    assert [button.text for button in buttons] == ["Quick", "Detailed", "Facet profile"]
+    assert "120 questions · 18-25 min" in outcome.replies[0].text
 
     started = await interaction.choose_mode(42, "ipip-120", now)
-    assert "<code>1</code> Very inaccurate" in started.replies[0].text
-    assert "<code>5</code> Very accurate" in started.replies[0].text
+    assert started.replies[0].buttons[0][0].text == "1 · Very inaccurate"
+    assert started.replies[0].buttons[-2][0].text == "5 · Very accurate"
