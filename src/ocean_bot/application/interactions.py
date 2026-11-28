@@ -65,10 +65,10 @@ class InteractionOutcome:
 
 PRIVACY_SUMMARY = (
     "Big Five self-reflection for people aged 13 or older.\n\n"
-    "The bot temporarily stores active responses on Railway and synchronizes your Telegram "
-    "ID, answers, results, timestamps, and navigation events to Supabase. Required analytics "
-    "support operation and product improvement. "
-    "Use /privacy for retention and provider details. Results are not clinical advice."
+    "After you accept, the bot stores your Telegram numeric ID, language code if provided, "
+    "consent and assessment timestamps, questionnaire details, answers, and results. "
+    "Required analytics help operate and improve the bot. "
+    "Use /privacy for storage, retention, and deletion details. Results are not clinical advice."
 )
 
 _TRAIT_LABELS = {
@@ -137,7 +137,11 @@ class AssessmentInteraction:
         )
 
     def decline_consent(self) -> InteractionOutcome:
-        return self._edit("No data was stored. Send /start if you decide to use the bot later.")
+        return self._edit(
+            "You declined this prompt. Any existing consent and saved data stay in place. "
+            "Use /privacy for details or /delete_me to erase your stored data. "
+            "Send /start if you decide to use the bot later."
+        )
 
     async def begin_or_resume(
         self, telegram_user_id: int, now: datetime, delivery: Delivery = Delivery.SEND
@@ -365,8 +369,6 @@ class AssessmentInteraction:
             result = await self._saved_result(telegram_user_id, assessment_id)
         except AssessmentNotFound:
             return await self.history_page(telegram_user_id, 0)
-        except StorageUnavailable as error:
-            return self._alert(str(error))
         if facet_group is None:
             reply = self._result_reply(result, Delivery.EDIT)
         else:
@@ -383,8 +385,6 @@ class AssessmentInteraction:
             result = await self._saved_result(telegram_user_id, assessment_id)
         except AssessmentNotFound:
             return await self.history_page(telegram_user_id, 0)
-        except StorageUnavailable as error:
-            return self._alert(str(error))
         buttons = (
             (
                 InteractionButton("Keep", CallbackIntent("result.view", (assessment_id,))),
@@ -413,7 +413,7 @@ class AssessmentInteraction:
             await self._assessments.delete_assessment(telegram_user_id, assessment_id)
         except AssessmentNotFound:
             return await self.history_page(telegram_user_id, 0)
-        except (StaleInput, StorageUnavailable) as error:
+        except StaleInput as error:
             return self._alert(str(error))
         try:
             history = await self._assessments.history(telegram_user_id)

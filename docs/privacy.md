@@ -8,17 +8,20 @@ After consent, the service stores the Telegram numeric user ID and optional Tele
 
 ## Purposes and retention
 
-Data is used to operate and debug the bot and to improve it in aggregate. Assessment history remains until the user deletes an individual result or uses `/delete_me`. Incomplete assessments expire after 30 days. Raw analytics events are deleted after 90 days. Sanitized error logs must be deleted after 30 days. Irreversible aggregate counters may be retained indefinitely.
+Data is used to operate and debug the bot and to improve it in aggregate. Unfinished assessments expire after 30 days without activity. Expiry closes the session and leaves any saved answers in storage. Cancelled assessments also retain saved answers. Use `/delete_me` to erase those records. Completed assessments remain until you delete the individual result or use `/delete_me`.
+
+The retention job removes raw analytics older than 90 days. Operators must configure their platform to keep sanitized error logs for at most 30 days. Anonymous counters may be retained indefinitely.
 
 ## Access and deletion
 
-`/export` downloads the user's stored assessment and analytics records. `/results` provides individual result deletion. `/delete_me` deletes the account, answers, results, and linkable analytics records. Aggregate counters that cannot identify or be relinked to a user are not personal data and are not affected.
+`/export` downloads your stored account, assessments, and linkable analytics. If storage is unavailable or account deletion is pending, the bot asks you to retry the export. `/results` provides individual result deletion. `/delete_me` erases the account, answers, results, and linkable analytics in the bot's active storage. Anonymous counters, earlier Telegram messages, and downloaded copies remain. Operators who take database backups follow a rolling 30-day retention policy.
+
+Declining a consent prompt applies to that prompt. If you already accepted the notice, you can inspect your existing data with `/export` or remove it with `/delete_me`.
 
 ## Processors and contact
 
-Telegram processes messages under its own terms. Railway runs the application and
-temporarily stores active or pending assessment records on its persistent volume.
-Supabase stores synchronized assessment history and operational analytics in PostgreSQL.
-Exports and deletion cover both stores. The live bot's `/privacy` response identifies the
-configured privacy contact. The configured Supabase project region must be confirmed in
-this notice before public launch.
+Telegram processes messages under its own terms. Hosting and database providers vary by deployment. In remote mode, the bot stores data in the configured database without a local SQLite mirror. In shadow mode, that database is primary and the bot mirrors data to local SQLite. In authoritative mode, the bot saves new assessment data in local SQLite and synchronizes to the configured database. History and export may require both stores, and deletion covers both.
+
+The live bot's `/privacy` response describes the configured storage mode and names the privacy contact for deployment-specific details, including providers and data region.
+
+Before public launch, confirm the hosting and database providers and the database region for the deployment and publish those details in this notice.
