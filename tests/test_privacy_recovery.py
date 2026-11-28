@@ -163,6 +163,28 @@ async def test_failed_storage_reads_offer_retry_then_deliver_saved_data(bot) -> 
     assert "Saved results" in history.args[0]
 
 
+async def test_committed_result_deletion_reports_success_when_list_refresh_fails(bot):
+    modules, _ = bot
+    now = datetime.now(UTC)
+    service = modules.database.assessments
+    await service.accept_terms(42, "en", now)
+    result_id = await _complete(service, now)
+    engine = modules.database.engine.sync_engine
+
+    def fail_history(connection, cursor, statement, params, context, executemany):
+        if "ORDER BY assessments.completed_at" in statement:
+            raise OperationalError(statement, params, RuntimeError("offline"))
+
+    event.listen(engine, "before_cursor_execute", fail_history)
+    try:
+        [reply] = await _update(bot, f"result:confirm:{result_id}", callback=True)
+        assert "Result deleted" in reply.args[0] and "/results" in reply.args[0]
+    finally:
+        event.remove(engine, "before_cursor_execute", fail_history)
+    [export] = await _update(bot, "/export")
+    assert json.loads(export.args[0].data)["assessments"] == []
+
+
 @pytest.mark.parametrize(
     ("mode", "storage"),
     [

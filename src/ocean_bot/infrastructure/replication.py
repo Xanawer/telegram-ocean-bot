@@ -2,8 +2,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import AsyncIterator, Awaitable, Callable, Iterable
-from contextlib import asynccontextmanager
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Iterator
+from contextlib import asynccontextmanager, contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
@@ -55,6 +55,14 @@ async def _retry_disconnect[T](operation: Callable[[], Awaitable[T]]) -> T:
 
 
 _READ_THROUGH_ATTEMPTS = 3
+
+
+@contextmanager
+def _history_read() -> Iterator[None]:
+    try:
+        yield
+    except (OSError, SQLAlchemyError) as error:
+        raise StorageUnavailable("Saved results are temporarily unavailable") from error
 
 
 class ReplicationCoordinator:
@@ -149,7 +157,10 @@ class RetryingAssessmentRepository(AssessmentRepository):
         )
 
     async def list_completed(self, telegram_user_id: int) -> list[StoredAssessment]:
-        return await _retry_disconnect(partial(self._repository.list_completed, telegram_user_id))
+        with _history_read():
+            return await _retry_disconnect(
+                partial(self._repository.list_completed, telegram_user_id)
+            )
 
     async def list_active_before(self, cutoff: datetime) -> list[StoredAssessment]:
         return await _retry_disconnect(partial(self._repository.list_active_before, cutoff))
@@ -540,27 +551,28 @@ class LocalFirstAssessmentRepository(AssessmentRepository):
         return await _retry_disconnect(partial(self._remote.get_latest_status, telegram_user_id))
 
     async def list_completed(self, telegram_user_id: int) -> list[StoredAssessment]:
-        if await self._deletion_pending(telegram_user_id):
-            return []
-        if self._mode is ReplicationMode.SHADOW:
-            mirrored = await self._read_through(
-                partial(self._remote.list_completed, telegram_user_id),
-                lambda _: (telegram_user_id,),
-                self._mirror_shadow,
+        with _history_read():
+            if await self._deletion_pending(telegram_user_id):
+                return []
+            if self._mode is ReplicationMode.SHADOW:
+                mirrored = await self._read_through(
+                    partial(self._remote.list_completed, telegram_user_id),
+                    lambda _: (telegram_user_id,),
+                    self._mirror_shadow,
+                )
+                return mirrored or []
+            remote = await _retry_disconnect(partial(self._remote.list_completed, telegram_user_id))
+            local = await self._local.list_completed(telegram_user_id)
+            merged = {stored.assessment.id: stored for stored in remote}
+            for stored in local:
+                current = merged.get(stored.assessment.id)
+                if current is None or self._revision(stored) >= self._revision(current):
+                    merged[stored.assessment.id] = stored
+            return sorted(
+                merged.values(),
+                key=lambda stored: stored.assessment.completed_at or stored.assessment.updated_at,
+                reverse=True,
             )
-            return mirrored or []
-        remote = await _retry_disconnect(partial(self._remote.list_completed, telegram_user_id))
-        local = await self._local.list_completed(telegram_user_id)
-        merged = {stored.assessment.id: stored for stored in remote}
-        for stored in local:
-            current = merged.get(stored.assessment.id)
-            if current is None or self._revision(stored) >= self._revision(current):
-                merged[stored.assessment.id] = stored
-        return sorted(
-            merged.values(),
-            key=lambda stored: stored.assessment.completed_at or stored.assessment.updated_at,
-            reverse=True,
-        )
 
     async def list_active_before(self, cutoff: datetime) -> list[StoredAssessment]:
         primary = self._remote if self._mode is ReplicationMode.SHADOW else self._local
