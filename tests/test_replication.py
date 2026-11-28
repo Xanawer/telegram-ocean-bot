@@ -331,11 +331,8 @@ async def test_failed_remote_deletion_leaves_a_local_tombstone(
     with pytest.raises(DataRightsUnavailable):
         await repository.delete_user_data(42, "user-ref")
 
-    assert await repository.load_user_data(42, "user-ref") == StoredUserData(
-        None,
-        (),
-        (),
-    )
+    with pytest.raises(DataRightsUnavailable):
+        await repository.load_user_data(42, "user-ref")
     assert "delete_user" in {job.kind for job in await outbox.pending(datetime.now(UTC))}
     await engine.dispose()
 

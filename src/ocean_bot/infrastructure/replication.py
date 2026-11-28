@@ -660,7 +660,7 @@ class LocalFirstUserDataRightsRepository(UserDataRightsRepository):
 
     async def load_user_data(self, telegram_user_id: int, user_ref: str) -> StoredUserData:
         if await self._local.deletion_user_ref(telegram_user_id) is not None:
-            return StoredUserData(None, (), ())
+            raise DataRightsUnavailable("Account deletion is waiting for synchronization")
         local = await self._local.load_user_data_with_revisions(telegram_user_id, user_ref)
         remote = await _retry_disconnect(
             partial(

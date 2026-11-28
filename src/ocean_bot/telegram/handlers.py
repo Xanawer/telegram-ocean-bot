@@ -16,8 +16,10 @@ from aiogram.types import (
     InlineKeyboardMarkup,
     Message,
 )
+from sqlalchemy.exc import SQLAlchemyError
 
 from ocean_bot.application.analytics import AnalyticsService
+from ocean_bot.application.assessments import StorageUnavailable
 from ocean_bot.application.data_rights import DataRightsUnavailable, UserDataRights
 from ocean_bot.application.interactions import (
     PRIVACY_SUMMARY,
@@ -37,6 +39,15 @@ _logger = logging.getLogger(__name__)
 _callback_delivery = TelegramDelivery(max_per_second=50)
 _message_delivery = TelegramDelivery(max_per_second=25)
 
+
+_STORAGE_ERRORS = (StorageUnavailable, OSError, SQLAlchemyError)
+_RESULTS_RETRY = "Saved results are temporarily unavailable. Please try /results again shortly."
+_STORAGE_NOTICE = {
+    "remote": "The bot stores data in its configured database.",
+    "shadow": "The bot uses its configured database and mirrors data to local SQLite.",
+    "authoritative": "The bot saves new assessment data in local SQLite and synchronizes to the "
+    "configured database. Exports and result history can require both stores.",
+}
 
 _COMMANDS = ("test", "results", "export", "delete_me", "privacy", "help", "admin_stats")
 
@@ -121,7 +132,11 @@ async def results_command(
     interaction: AssessmentInteraction,
 ) -> None:
     user_id, _ = _require_user(message)
-    await _deliver_message(message, await interaction.results(user_id))
+    try:
+        outcome = await interaction.results(user_id)
+    except _STORAGE_ERRORS:
+        outcome = InteractionOutcome((InteractionReply(_RESULTS_RETRY),))
+    await _deliver_message(message, outcome)
 
 
 async def handle_callback(
@@ -195,28 +210,40 @@ async def _dispatch_callback(
     if intent.action == "cancel.confirm":
         assessment_id, revision = _values(intent, 2)
         return await interaction.confirm_cancel(user_id, assessment_id, revision, now)
-    if intent.action == "history.page":
-        return await interaction.history_page(user_id, int(_single_value(intent)))
-    if intent.action == "result.view":
-        return await interaction.view_result(user_id, _single_value(intent))
-    if intent.action == "result.facets":
-        assessment_id, group = _values(intent, 2)
-        return await interaction.view_result(user_id, assessment_id, group)
-    if intent.action == "result.delete":
-        return await interaction.request_result_delete(user_id, _single_value(intent))
-    if intent.action == "result.confirm":
-        return await interaction.confirm_result_delete(user_id, _single_value(intent))
+    try:
+        if intent.action == "history.page":
+            return await interaction.history_page(user_id, int(_single_value(intent)))
+        if intent.action == "result.view":
+            return await interaction.view_result(user_id, _single_value(intent))
+        if intent.action == "result.facets":
+            assessment_id, group = _values(intent, 2)
+            return await interaction.view_result(user_id, assessment_id, group)
+        if intent.action == "result.delete":
+            return await interaction.request_result_delete(user_id, _single_value(intent))
+        if intent.action == "result.confirm":
+            return await interaction.confirm_result_delete(user_id, _single_value(intent))
+    except _STORAGE_ERRORS:
+        return InteractionOutcome((InteractionReply(_RESULTS_RETRY, delivery=Delivery.REPLY),))
     if intent.action == "result.keep":
         return interaction.keep_result()
     if intent.action == "delete.confirm":
         try:
             await data_rights.delete_user(user_id)
-        except DataRightsUnavailable as error:
-            return InteractionOutcome((InteractionReply(str(error), delivery=Delivery.EDIT),))
+        except (DataRightsUnavailable, *_STORAGE_ERRORS):
+            return InteractionOutcome(
+                (
+                    InteractionReply(
+                        "Deletion could not be confirmed. Please try /delete_me again shortly.",
+                        delivery=Delivery.EDIT,
+                    ),
+                )
+            )
         return InteractionOutcome(
             (
                 InteractionReply(
-                    "Your stored account, answers, and results were deleted.",
+                    "Your stored account, answers, results, and linkable analytics were deleted "
+                    "from the bot’s active storage. Earlier Telegram messages and downloaded "
+                    "exports remain in your possession.",
                     delivery=Delivery.EDIT,
                 ),
             )
@@ -230,12 +257,21 @@ async def _dispatch_callback(
 
 async def export_command(message: Message, data_rights: UserDataRights) -> None:
     user_id, _ = _require_user(message)
-    export = await data_rights.export_user(user_id)
+    try:
+        export = await data_rights.export_user(user_id)
+    except (DataRightsUnavailable, *_STORAGE_ERRORS):
+        await _message_delivery.call(
+            partial(
+                message.answer, "Your export is unavailable. Please try /export again shortly."
+            ),
+            "message.answer",
+        )
+        return
     await _message_delivery.call(
         partial(
             message.answer_document,
             BufferedInputFile(export.json_bytes(), filename="ocean-bot-export.json"),
-            caption="Your stored assessment data.",
+            caption="Your stored account, assessments, and linkable analytics.",
         ),
         "message.answer_document",
     )
@@ -253,7 +289,9 @@ async def delete_command(message: Message) -> None:
         InteractionOutcome(
             (
                 InteractionReply(
-                    "Delete your account, answers, and results permanently?",
+                    "Permanently delete your account, answers, results, and linkable analytics "
+                    "from the bot’s active storage? Earlier Telegram messages and downloaded "
+                    "exports stay with you.",
                     buttons,
                 ),
             )
@@ -261,15 +299,25 @@ async def delete_command(message: Message) -> None:
     )
 
 
-async def privacy_command(message: Message, privacy_contact: str) -> None:
+async def privacy_command(
+    message: Message, privacy_contact: str, storage_mode: str = "remote"
+) -> None:
     await _message_delivery.call(
         partial(
             message.answer,
             PRIVACY_SUMMARY
-            + "\n\nAssessment history remains until /delete_me. Raw analytics are kept for 90 "
-            "days and sanitized error logs for 30 days. Anonymous counters may remain. "
-            "Use /export to access your data or /delete_me to erase it. Contact: "
-            + privacy_contact,
+            + "\n\nTelegram processes chat messages under its own terms. "
+            + _STORAGE_NOTICE[storage_mode]
+            + "\n\nUnfinished assessments expire after 30 days of inactivity. "
+            "Answers remain stored after expiry or cancellation until you use /delete_me. "
+            "Use /results to delete an individual completed result. "
+            "The retention job removes raw analytics older than 90 days. Anonymous counters "
+            "may remain. Operators are instructed to keep sanitized error logs for at most 30 days."
+            "\n\nUse /export to download your stored account, assessments, and linkable analytics. "
+            "Use /delete_me to erase them from the bot’s active storage. Earlier Telegram "
+            "messages and downloaded exports stay with you. Where database backups are used, "
+            "operators follow a rolling 30-day backup retention policy."
+            "\n\nFor provider and region details, contact " + privacy_contact,
         ),
         "message.answer",
     )

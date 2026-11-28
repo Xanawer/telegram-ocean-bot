@@ -418,6 +418,7 @@ class Runtime:
             analytics=database.analytics,
             data_rights=data_rights,
             privacy_contact=self._settings.privacy_contact,
+            storage_mode=self._settings.storage_mode,
             admin_user_id=self._settings.admin_user_id,
             action_locks=UserActionLocks(),
         )
