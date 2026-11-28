@@ -382,6 +382,17 @@ class SqlAssessmentRepository:
             model = await session.scalar(statement)
             return self._to_stored(model) if model is not None else None
 
+    async def get_latest_status(self, telegram_user_id: int) -> AssessmentStatus | None:
+        statement = (
+            select(AssessmentModel.status)
+            .where(AssessmentModel.telegram_user_id == telegram_user_id)
+            .order_by(AssessmentModel.started_at.desc(), AssessmentModel.updated_at.desc())
+            .limit(1)
+        )
+        async with self._sessions() as session:
+            status = await session.scalar(statement)
+            return AssessmentStatus(status) if status is not None else None
+
     async def list_completed(self, telegram_user_id: int) -> list[StoredAssessment]:
         statement = (
             select(AssessmentModel)

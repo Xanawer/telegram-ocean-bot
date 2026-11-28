@@ -143,6 +143,11 @@ class RetryingAssessmentRepository(AssessmentRepository):
     async def get_active(self, telegram_user_id: int) -> StoredAssessment | None:
         return await _retry_disconnect(partial(self._repository.get_active, telegram_user_id))
 
+    async def get_latest_status(self, telegram_user_id: int) -> AssessmentStatus | None:
+        return await _retry_disconnect(
+            partial(self._repository.get_latest_status, telegram_user_id)
+        )
+
     async def list_completed(self, telegram_user_id: int) -> list[StoredAssessment]:
         return await _retry_disconnect(partial(self._repository.list_completed, telegram_user_id))
 
@@ -526,6 +531,13 @@ class LocalFirstAssessmentRepository(AssessmentRepository):
             lambda stored: (stored.assessment.telegram_user_id,),
             lambda stored: self._mirror_shadow([stored]),
         )
+
+    async def get_latest_status(self, telegram_user_id: int) -> AssessmentStatus | None:
+        if await self._deletion_pending(telegram_user_id):
+            return None
+        if self._mode is ReplicationMode.AUTHORITATIVE:
+            return await self._local.get_latest_status(telegram_user_id)
+        return await _retry_disconnect(partial(self._remote.get_latest_status, telegram_user_id))
 
     async def list_completed(self, telegram_user_id: int) -> list[StoredAssessment]:
         if await self._deletion_pending(telegram_user_id):

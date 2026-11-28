@@ -7,6 +7,7 @@ _PREFIXES = {
     "answer": "a",
     "back": "b",
     "cancel": "c",
+    "cancel.confirm": "ce",
     "history.page": "history:page",
     "result.view": "result:view",
     "result.delete": "result:delete",
@@ -14,6 +15,7 @@ _PREFIXES = {
 }
 
 _LITERALS = {
+    "assessment.resume": "test:resume",
     "consent.accept": "consent:accept",
     "consent.decline": "consent:decline",
     "result.keep": "result:keep",

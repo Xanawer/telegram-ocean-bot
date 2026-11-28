@@ -37,6 +37,10 @@ class StaleInput(AssessmentError):
     pass
 
 
+class AssessmentExpired(StaleInput):
+    pass
+
+
 class StorageUnavailable(AssessmentError):
     pass
 
@@ -57,6 +61,12 @@ class AssessmentTransition:
     changed: bool
 
 
+@dataclass(frozen=True, slots=True)
+class CancellationPrompt:
+    answered_count: int
+    revision: str
+
+
 type AssessmentEventFactory = Callable[[Assessment], AnalyticsEvent]
 
 
@@ -72,6 +82,7 @@ class AssessmentRepository(Protocol):
     ) -> StoredAssessment: ...
     async def get_assessment(self, assessment_id: str) -> StoredAssessment | None: ...
     async def get_active(self, telegram_user_id: int) -> StoredAssessment | None: ...
+    async def get_latest_status(self, telegram_user_id: int) -> AssessmentStatus | None: ...
     async def list_completed(self, telegram_user_id: int) -> list[StoredAssessment]: ...
     async def list_active_before(self, cutoff: datetime) -> list[StoredAssessment]: ...
     async def delete_assessment(self, assessment_id: str, telegram_user_id: int) -> None: ...
@@ -126,6 +137,8 @@ class AssessmentService:
     ) -> AssessmentTransition:
         stored = await self._owned_assessment(telegram_user_id, assessment_id)
         await self._reject_expired(stored, now)
+        if stored.assessment.status is AssessmentStatus.CANCELLED:
+            raise StaleInput("This assessment has ended")
         questionnaire = self._questionnaire_for(stored.assessment)
         try:
             updated = stored.assessment.answer(questionnaire, item_id, value, now)
@@ -159,6 +172,10 @@ class AssessmentService:
             return None
         return self._view(assessment)
 
+    async def latest_assessment_expired(self, telegram_user_id: int) -> bool:
+        status = await self._repository.get_latest_status(telegram_user_id)
+        return status is AssessmentStatus.EXPIRED
+
     async def back(
         self,
         telegram_user_id: int,
@@ -181,15 +198,28 @@ class AssessmentService:
         saved = await self._repository.save_assessment(stored, updated, event)
         return AssessmentTransition(self._view(saved.assessment), changed=True)
 
+    async def request_cancel(
+        self, telegram_user_id: int, assessment_id: str, now: datetime
+    ) -> CancellationPrompt:
+        stored = await self._owned_assessment(telegram_user_id, assessment_id)
+        await self._reject_expired(stored, now)
+        if stored.assessment.status is not AssessmentStatus.ACTIVE:
+            raise StaleInput("This assessment is no longer active")
+        return CancellationPrompt(len(stored.assessment.answers), str(stored.token))
+
     async def cancel(
         self,
         telegram_user_id: int,
         assessment_id: str,
         now: datetime,
         event_factory: AssessmentEventFactory | None = None,
+        *,
+        expected_revision: str | None = None,
     ) -> AssessmentTransition:
         stored = await self._owned_assessment(telegram_user_id, assessment_id)
         await self._reject_expired(stored, now)
+        if expected_revision is not None and str(stored.token) != expected_revision:
+            raise StaleInput("Your assessment has changed")
         try:
             updated = stored.assessment.cancel(now)
         except AssessmentStateError as error:
@@ -214,7 +244,9 @@ class AssessmentService:
         assessment = stored.assessment
         if self._is_expired(assessment, now):
             await self._repository.save_assessment(stored, assessment.expire(now))
-            raise StaleInput("This assessment has expired")
+            raise AssessmentExpired("This assessment has expired")
+        if assessment.status is AssessmentStatus.EXPIRED:
+            raise AssessmentExpired("This assessment has expired")
 
     async def _owned_assessment(
         self, telegram_user_id: int, assessment_id: str

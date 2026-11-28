@@ -44,7 +44,7 @@ async def test_start_interaction_requests_age_and_privacy_consent() -> None:
     assert encode_callback(outcome.replies[0].buttons[0][1].intent) == "consent:decline"
 
 
-async def test_stale_answer_intent_gets_an_inactive_alert() -> None:
+async def test_stale_answer_intent_gets_a_recovery_button() -> None:
     questionnaire = Questionnaire(
         "quick",
         "1",
@@ -64,7 +64,7 @@ async def test_stale_answer_intent_gets_an_inactive_alert() -> None:
 
     outcome = await interaction.answer(42, assessment_id, "e1", 4, now)
 
-    assert outcome.callback_alert is True
+    assert outcome.replies[0].buttons[0][0].text == "Open /test"
     analytics.record.assert_not_awaited()
 
 
@@ -232,7 +232,7 @@ async def test_repeated_back_callback_removes_only_one_answer() -> None:
     repeated = await interaction.back(42, assessment_id, now, int(back.values[1]))
 
     assert first.callback_alert is False
-    assert repeated.callback_alert is True
+    assert repeated.replies[0].buttons[0][0].text == "Open /test"
     resumed = await service.resume(42, now)
     assert resumed is not None and resumed.answered_count == 2
 

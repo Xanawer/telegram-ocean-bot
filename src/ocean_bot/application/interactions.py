@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from enum import StrEnum
 from html import escape
@@ -11,6 +11,7 @@ from ocean_bot.application.analytics import AnalyticsEvent, AnalyticsService
 from ocean_bot.application.assessments import (
     ActiveAssessmentExists,
     AssessmentEventFactory,
+    AssessmentExpired,
     AssessmentNotFound,
     AssessmentService,
     ConsentRequired,
@@ -143,14 +144,25 @@ class AssessmentInteraction:
     def decline_consent(self) -> InteractionOutcome:
         return self._edit("No data was stored. Send /start if you decide to use the bot later.")
 
-    async def begin_or_resume(self, telegram_user_id: int, now: datetime) -> InteractionOutcome:
+    async def begin_or_resume(
+        self, telegram_user_id: int, now: datetime, delivery: Delivery = Delivery.SEND
+    ) -> InteractionOutcome:
         if not await self._assessments.has_consent(telegram_user_id):
-            return InteractionOutcome((self._privacy_reply(),))
+            return InteractionOutcome((replace(self._privacy_reply(), delivery=delivery),))
         active = await self._assessments.resume(telegram_user_id, now)
         if active is None:
-            return InteractionOutcome((self._mode_reply(),))
+            reply = self._mode_reply(delivery)
+            if await self._assessments.latest_assessment_expired(telegram_user_id):
+                reply = replace(
+                    reply,
+                    text=(
+                        "Your previous assessment expired after 30 days without activity. "
+                        "You can start a new assessment.\n\n" + reply.text
+                    ),
+                )
+            return InteractionOutcome((reply,))
         await self._record(telegram_user_id, "assessment_resumed", now)
-        return InteractionOutcome((self._question_reply(active),))
+        return InteractionOutcome((self._question_reply(active, delivery),))
 
     async def choose_mode(
         self,
@@ -164,7 +176,7 @@ class AssessmentInteraction:
         except ActiveAssessmentExists:
             resumed = await self._assessments.resume(telegram_user_id, now)
             if resumed is None:
-                return self._alert("Please try again")
+                return await self.begin_or_resume(telegram_user_id, now, Delivery.EDIT)
             assessment = resumed
             event_name = "assessment_resumed"
         except (
@@ -180,7 +192,11 @@ class AssessmentInteraction:
             now,
             {"questionnaire_id": assessment.questionnaire_id},
         )
-        return InteractionOutcome((self._question_reply(assessment, Delivery.EDIT),))
+        reply = self._question_reply(assessment, Delivery.EDIT)
+        if assessment.questionnaire_id != questionnaire_id:
+            title = self._questionnaires[assessment.questionnaire_id].title
+            reply = replace(reply, text=f"Resuming your {escape(title)}.\n\n{reply.text}")
+        return InteractionOutcome((reply,))
 
     async def answer(
         self,
@@ -206,12 +222,9 @@ class AssessmentInteraction:
                 now,
                 event_factory,
             )
-        except (
-            ValueError,
-            AssessmentNotFound,
-            StaleInput,
-            StorageUnavailable,
-        ) as error:
+        except (AssessmentNotFound, StaleInput) as error:
+            return self._assessment_recovery(error)
+        except (ValueError, StorageUnavailable) as error:
             return self._alert(str(error))
         assessment = transition.view
         if transition.changed and not self._transition_analytics_persisted:
@@ -251,7 +264,9 @@ class AssessmentInteraction:
                 event_factory,
                 expected_answered,
             )
-        except (AssessmentNotFound, StaleInput, StorageUnavailable) as error:
+        except (AssessmentNotFound, StaleInput) as error:
+            return self._assessment_recovery(error)
+        except StorageUnavailable as error:
             return self._alert(str(error))
         if transition.changed and not self._transition_analytics_persisted:
             await self._record(
@@ -265,6 +280,36 @@ class AssessmentInteraction:
     async def cancel(
         self, telegram_user_id: int, assessment_id: str, now: datetime
     ) -> InteractionOutcome:
+        try:
+            prompt = await self._assessments.request_cancel(telegram_user_id, assessment_id, now)
+        except (AssessmentNotFound, StaleInput) as error:
+            return self._assessment_recovery(error)
+        except StorageUnavailable as error:
+            return self._alert(str(error))
+        answer_label = "answer" if prompt.answered_count == 1 else "answers"
+        return InteractionOutcome(
+            (
+                InteractionReply(
+                    f"You have {prompt.answered_count} saved {answer_label}. "
+                    "You can close the chat and use /test to resume within 30 days "
+                    "of your last activity. Ending this assessment means you can't resume it.",
+                    (
+                        (InteractionButton("Keep answering", CallbackIntent("assessment.resume")),),
+                        (
+                            InteractionButton(
+                                "End assessment",
+                                CallbackIntent("cancel.confirm", (assessment_id, prompt.revision)),
+                            ),
+                        ),
+                    ),
+                    Delivery.EDIT,
+                ),
+            )
+        )
+
+    async def confirm_cancel(
+        self, telegram_user_id: int, assessment_id: str, revision: str, now: datetime
+    ) -> InteractionOutcome:
         event_factory: AssessmentEventFactory | None = None
         if self._transition_analytics_persisted:
             event_factory = self._transition_event_factory(
@@ -277,8 +322,11 @@ class AssessmentInteraction:
                 assessment_id,
                 now,
                 event_factory,
+                expected_revision=revision,
             )
-        except (AssessmentNotFound, StaleInput, StorageUnavailable) as error:
+        except (AssessmentNotFound, StaleInput) as error:
+            return self._assessment_recovery(error)
+        except StorageUnavailable as error:
             return self._alert(str(error))
         if not self._transition_analytics_persisted:
             await self._record(
@@ -288,6 +336,22 @@ class AssessmentInteraction:
                 {"questionnaire_id": transition.view.questionnaire_id},
             )
         return self._edit("Assessment cancelled. Use /test to start again.")
+
+    def _assessment_recovery(self, error: AssessmentNotFound | StaleInput) -> InteractionOutcome:
+        text = (
+            "This assessment expired after 30 days without activity."
+            if isinstance(error, AssessmentExpired)
+            else "This assessment button is out of date."
+        )
+        return InteractionOutcome(
+            (
+                InteractionReply(
+                    text,
+                    ((InteractionButton("Open /test", CallbackIntent("assessment.resume")),),),
+                    Delivery.EDIT,
+                ),
+            )
+        )
 
     async def results(self, telegram_user_id: int) -> InteractionOutcome:
         history = await self._assessments.history(telegram_user_id)
