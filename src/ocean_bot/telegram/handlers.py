@@ -7,6 +7,7 @@ from time import perf_counter
 
 from aiogram import F, Router
 from aiogram.enums import ChatType, ParseMode
+from aiogram.exceptions import TelegramBadRequest
 from aiogram.filters import Command, CommandStart
 from aiogram.types import (
     BufferedInputFile,
@@ -198,8 +199,11 @@ async def _dispatch_callback(
         return await interaction.history_page(user_id, int(_single_value(intent)))
     if intent.action == "result.view":
         return await interaction.view_result(user_id, _single_value(intent))
+    if intent.action == "result.facets":
+        assessment_id, group = _values(intent, 2)
+        return await interaction.view_result(user_id, assessment_id, group)
     if intent.action == "result.delete":
-        return interaction.request_result_delete(_single_value(intent))
+        return await interaction.request_result_delete(user_id, _single_value(intent))
     if intent.action == "result.confirm":
         return await interaction.confirm_result_delete(user_id, _single_value(intent))
     if intent.action == "result.keep":
@@ -322,15 +326,19 @@ async def _deliver_callback(
         for reply in outcome.replies:
             markup = _markup(reply)
             if reply.delivery is Delivery.EDIT:
-                await _message_delivery.call(
-                    partial(
-                        callback.message.edit_text,
-                        reply.text,
-                        reply_markup=markup,
-                        parse_mode=_parse_mode(reply),
-                    ),
-                    "message.edit_text",
-                )
+                try:
+                    await _message_delivery.call(
+                        partial(
+                            callback.message.edit_text,
+                            reply.text,
+                            reply_markup=markup,
+                            parse_mode=_parse_mode(reply),
+                        ),
+                        "message.edit_text",
+                    )
+                except TelegramBadRequest as error:
+                    if not error.message.startswith("Bad Request: message is not modified"):
+                        raise
             elif reply.delivery is Delivery.REPLY:
                 await _message_delivery.call(
                     partial(

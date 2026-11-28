@@ -76,7 +76,12 @@ async def test_completed_result_is_self_contained_and_non_clinical() -> None:
     now = datetime(2026, 1, 1, tzinfo=UTC)
     await interaction.accept_consent(42, "en", now)
     started = await interaction.choose_mode(42, "quick", now)
-    answer_intent = started.replies[0].buttons[-2][0].intent
+    answer_intent = next(
+        button.intent
+        for row in started.replies[0].buttons
+        for button in row
+        if button.intent.action == "answer" and button.intent.values[-1] == "5"
+    )
 
     completed = await interaction.answer(
         42,
@@ -89,11 +94,18 @@ async def test_completed_result_is_self_contained_and_non_clinical() -> None:
     text = reply.text
 
     assert reply.text_format is TextFormat.HTML
-    assert "<b>Quick results</b>" in text
-    assert "<i>1 Jan 2026</i>" in text
+    assert "<b>Big Five results</b>" in text
+    assert "Quick · 01 Jan 2026, 00:00:00 UTC" in text
     assert "<b>Extraversion</b>  5.00 / 5" in text
-    assert "<code>██████████</code>" in text
-    assert "• Friendliness: 5.00 / 5" in text
+    assert "Friendliness" not in text
+    facet_intent = next(
+        button.intent
+        for row in reply.buttons
+        for button in row
+        if button.intent.action == "result.facets"
+    )
+    facets = await interaction.view_result(42, *facet_intent.values)
+    assert "• Friendliness: 5.00 / 5" in facets.replies[0].text
     assert "Population percentiles are not shown" in text
     assert "<b>Questions for reflection</b>" in text
     assert "self-reflection" in text
