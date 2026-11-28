@@ -176,6 +176,8 @@ async def _dispatch_callback(
         return await interaction.accept_consent(user_id, callback.from_user.language_code, now)
     if intent.action == "consent.decline":
         return interaction.decline_consent()
+    if intent.action == "assessment.resume":
+        return await interaction.begin_or_resume(user_id, now, Delivery.EDIT)
     if intent.action == "mode":
         return await interaction.choose_mode(user_id, _single_value(intent), now)
     if intent.action == "answer":
@@ -189,6 +191,9 @@ async def _dispatch_callback(
         return await interaction.back(user_id, assessment_id, now, int(answered_count))
     if intent.action == "cancel":
         return await interaction.cancel(user_id, _single_value(intent), now)
+    if intent.action == "cancel.confirm":
+        assessment_id, revision = _values(intent, 2)
+        return await interaction.confirm_cancel(user_id, assessment_id, revision, now)
     if intent.action == "history.page":
         return await interaction.history_page(user_id, int(_single_value(intent)))
     if intent.action == "result.view":

@@ -62,6 +62,18 @@ class InMemoryAssessmentRepository:
             None,
         )
 
+    async def get_latest_status(self, telegram_user_id: int) -> AssessmentStatus | None:
+        latest = max(
+            (
+                stored.assessment
+                for stored in self._assessments.values()
+                if stored.assessment.telegram_user_id == telegram_user_id
+            ),
+            key=lambda assessment: (assessment.started_at, assessment.updated_at),
+            default=None,
+        )
+        return latest.status if latest is not None else None
+
     async def list_completed(self, telegram_user_id: int) -> list[StoredAssessment]:
         completed = [
             stored
