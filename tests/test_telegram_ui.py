@@ -128,8 +128,14 @@ async def test_mode_picker_advertises_the_ipip_neo_120_suite() -> None:
         ("mini-ipip-20",),
         ("ipip-50",),
         ("ipip-120",),
+        ("ipip-ipc-32",),
     ]
-    assert [button.text for button in buttons] == ["Quick", "Detailed", "Facet profile"]
+    assert [button.text for button in buttons] == [
+        "Quick",
+        "Detailed",
+        "Facet profile",
+        "Interpersonal style",
+    ]
     assert "120 questions · 18-25 min" in outcome.replies[0].text
 
     started = await interaction.choose_mode(42, "ipip-120", now)

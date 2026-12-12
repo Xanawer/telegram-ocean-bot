@@ -12,7 +12,10 @@ WORKDIR /app
 COPY pyproject.toml uv.lock README.md ./
 RUN uv sync --frozen --no-dev --no-install-project
 
-COPY . .
+COPY alembic.ini ./
+COPY migrations/ ./migrations/
+COPY docker/ ./docker/
+COPY src/ocean_bot/ ./src/ocean_bot/
 RUN uv sync --frozen --no-dev \
     && chmod +x /app/docker/entrypoint.sh /app/docker/migrate.sh
 

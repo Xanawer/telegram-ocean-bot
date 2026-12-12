@@ -18,7 +18,7 @@ def _parse_command(argv: Sequence[str] | None) -> str:
         "command",
         nargs="?",
         default="serve",
-        choices=("serve", "retention", "set-webhook", "sync"),
+        choices=("serve", "serve-webhook", "retention", "set-webhook", "check-webhook", "sync"),
     )
     return str(parser.parse_args(argv).command)
 
@@ -30,7 +30,13 @@ def run(argv: Sequence[str] | None = None) -> None:
         format="%(asctime)s %(levelname)s %(name)s %(message)s",
     )
     install_log_redaction()
-    runtime = Runtime(Settings())  # type: ignore[call-arg]
+    settings = Settings()  # type: ignore[call-arg]
+    if (
+        command in {"serve-webhook", "set-webhook", "check-webhook"}
+        and not settings.webhook_enabled
+    ):
+        raise SystemExit(f"{command} requires OCEAN_WEBHOOK_BASE_URL and OCEAN_WEBHOOK_SECRET")
+    runtime = Runtime(settings)
     if command == "retention":
         result = asyncio.run(runtime.run_retention())
         print(json.dumps(asdict(result), sort_keys=True))
@@ -38,6 +44,12 @@ def run(argv: Sequence[str] | None = None) -> None:
     if command == "set-webhook":
         asyncio.run(runtime.set_webhook())
         print("Webhook configured")
+        return
+    if command == "check-webhook":
+        status = asyncio.run(runtime.check_webhook())
+        print(json.dumps({**asdict(status), "ready": status.ready}, sort_keys=True))
+        if not status.ready:
+            raise SystemExit(1)
         return
     if command == "sync":
         sync_result = asyncio.run(runtime.run_sync())

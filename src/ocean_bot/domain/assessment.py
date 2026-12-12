@@ -6,7 +6,7 @@ from datetime import datetime
 from enum import StrEnum
 from types import MappingProxyType
 
-from ocean_bot.domain.questionnaire import Questionnaire, Trait
+from ocean_bot.domain.questionnaire import Questionnaire, Scale
 from ocean_bot.domain.scoring import score_questionnaire
 
 
@@ -39,7 +39,7 @@ class Assessment:
     started_at: datetime
     updated_at: datetime
     completed_at: datetime | None = None
-    scores: tuple[tuple[Trait, float], ...] = ()
+    scores: tuple[tuple[Scale, float], ...] = ()
     facet_scores: tuple[tuple[str, float], ...] = ()
 
     @classmethod
@@ -66,7 +66,7 @@ class Assessment:
         return MappingProxyType(dict(self.answers))
 
     @property
-    def score_map(self) -> Mapping[Trait, float]:
+    def score_map(self) -> Mapping[Scale, float]:
         return MappingProxyType(dict(self.scores))
 
     @property
@@ -172,7 +172,7 @@ class AssessmentView:
     current_item_id: str | None
     answered_count: int
     total_items: int
-    scores: Mapping[Trait, float]
+    scores: Mapping[Scale, float]
     facet_scores: Mapping[str, float]
     started_at: datetime
     completed_at: datetime | None

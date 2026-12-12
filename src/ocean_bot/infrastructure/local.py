@@ -15,7 +15,7 @@ class LocalStorageGuard:
     def __init__(
         self,
         database_url: str,
-        oldest_pending: Callable[[], Awaitable[datetime | None]],
+        oldest_pending: Callable[[], Awaitable[datetime | None]] | None = None,
     ) -> None:
         path = database_url.removeprefix("sqlite+aiosqlite:///")
         self._volume_path = Path(path).parent if path else Path.cwd()
@@ -30,7 +30,7 @@ class LocalStorageGuard:
             ) from error
         if usage.used / usage.total >= 0.9:
             raise StorageUnavailable("Local assessment storage is full; please try again later")
-        if starting_new_assessment:
+        if starting_new_assessment and self._oldest_pending is not None:
             oldest = await self._oldest_pending()
             if oldest is not None:
                 if oldest.tzinfo is None:

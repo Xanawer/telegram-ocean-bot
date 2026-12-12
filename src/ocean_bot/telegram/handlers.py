@@ -43,6 +43,8 @@ _message_delivery = TelegramDelivery(max_per_second=25)
 _STORAGE_ERRORS = (StorageUnavailable, OSError, SQLAlchemyError)
 _RESULTS_RETRY = "Saved results are temporarily unavailable. Please try /results again shortly."
 _STORAGE_NOTICE = {
+    "local": "The bot saves its records in SQLite on a persistent volume. "
+    "It does not send them to another database.",
     "remote": "The bot stores data in its configured database.",
     "shadow": "The bot uses its configured database and mirrors data to local SQLite.",
     "authoritative": "The bot saves new assessment data in local SQLite and synchronizes to the "
@@ -210,11 +212,24 @@ async def _dispatch_callback(
     if intent.action == "cancel.confirm":
         assessment_id, revision = _values(intent, 2)
         return await interaction.confirm_cancel(user_id, assessment_id, revision, now)
+    if intent.action in {"cancel.delete", "cancel.keep", "cancel.erase"}:
+        try:
+            if intent.action == "cancel.erase":
+                return await interaction.erase_cancelled(user_id, _single_value(intent))
+            return await interaction.cancelled_test(
+                user_id, _single_value(intent), confirm=intent.action == "cancel.delete"
+            )
+        except _STORAGE_ERRORS:
+            return InteractionOutcome(
+                (InteractionReply("Couldn’t access this test. Please retry the same button."),)
+            )
     try:
         if intent.action == "history.page":
             return await interaction.history_page(user_id, int(_single_value(intent)))
         if intent.action == "result.view":
             return await interaction.view_result(user_id, _single_value(intent))
+        if intent.action == "result.examples":
+            return await interaction.view_result(user_id, _single_value(intent), examples=True)
         if intent.action == "result.facets":
             assessment_id, group = _values(intent, 2)
             return await interaction.view_result(user_id, assessment_id, group)
@@ -300,16 +315,22 @@ async def delete_command(message: Message) -> None:
 
 
 async def privacy_command(
-    message: Message, privacy_contact: str, storage_mode: str = "remote"
+    message: Message, privacy_contact: str, storage_mode: str = "remote", data_location: str = ""
 ) -> None:
+    location = data_location.strip()
+    contact = (
+        "Privacy questions? Contact " if location else "For provider and region details, contact "
+    )
     await _message_delivery.call(
         partial(
             message.answer,
             PRIVACY_SUMMARY
             + "\n\nTelegram processes chat messages under its own terms. "
             + _STORAGE_NOTICE[storage_mode]
+            + (" " + location if location else "")
             + "\n\nUnfinished assessments expire after 30 days of inactivity. "
-            "Answers remain stored after expiry or cancellation until you use /delete_me. "
+            "Answers remain stored after expiry or cancellation. The cancellation message "
+            "lets you remove just that test. Use /delete_me to erase all tests. "
             "Use /results to delete an individual completed result. "
             "The retention job removes raw analytics older than 90 days. Anonymous counters "
             "may remain. Operators are instructed to keep sanitized error logs for at most 30 days."
@@ -317,7 +338,7 @@ async def privacy_command(
             "Use /delete_me to erase them from the bot’s active storage. Earlier Telegram "
             "messages and downloaded exports stay with you. Where database backups are used, "
             "operators follow a rolling 30-day backup retention policy."
-            "\n\nFor provider and region details, contact " + privacy_contact,
+            "\n\n" + contact + privacy_contact,
         ),
         "message.answer",
     )

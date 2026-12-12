@@ -1,0 +1,188 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#fcf6e9">
+  <meta name="description" content="Explore the Big Five with 20, 50 or 120 questions, or take the 32-question Interpersonal Style test. Free, with answers kept in your browser.">
+  <title>OCEAN — Big Five &amp; Interpersonal Style Tests</title>
+  <link rel="icon" href="/assets/mark.svg" type="image/svg+xml">
+  <link rel="preload" as="image" href="/assets/coast.webp">
+  <link rel="preload" as="font" type="font/woff2" href="/assets/newsreader.woff2" crossorigin>
+  <link rel="preload" as="font" type="font/woff2" href="/assets/newsreader-italic.woff2" crossorigin>
+  <link rel="preload" as="font" type="font/woff2" href="/assets/dm-sans.woff2" crossorigin>
+  <link rel="stylesheet" href="/assets/styles.css">
+  <script src="/assets/app.js" type="module"></script>
+</head>
+<body>
+  <svg xmlns="http://www.w3.org/2000/svg" class="symbols" aria-hidden="true">
+    <symbol id="arrow" viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7"/></symbol>
+    <symbol id="chart" viewBox="0 0 24 24"><path d="M4 20V10m7 10V4m7 16v-7"/></symbol>
+    <symbol id="history" viewBox="0 0 24 24">
+      <path d="M3 4v5h5M3.5 9a9 9 0 1 1-.25 5.25M12 7v5l3 2"/>
+    </symbol>
+    <symbol id="close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
+    <symbol id="menu" viewBox="0 0 24 24"><path d="M3 6h18M3 12h18M3 18h18"/></symbol>
+    <symbol id="download" viewBox="0 0 24 24"><path d="M12 3v12m5-5-5 5-5-5M4 15v5h16v-5"/></symbol>
+    <symbol id="lock" viewBox="0 0 24 24">
+      <rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 5v2"/>
+    </symbol>
+    <symbol id="clock" viewBox="0 0 24 24">
+      <circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>
+    </symbol>
+  </svg>
+  <a class="skip" href="#intro">Skip to the test</a>
+  <main>
+    <div id="top" class="coast">
+      <header>
+        <div class="wrap toolbar">
+          <a href="#top" class="brand" aria-label="OCEAN home">
+            <img src="/assets/mark.svg" width="44" height="44" alt="">OCEAN
+          </a>
+          <nav aria-label="Main" id="navigation">
+            <a href="#top" aria-current="location">Big Five</a>
+            <a href="#traits">The five traits</a>
+            <a href="#social">Social style</a>
+            <a href="#how">How it works</a>
+            <a href="#faq">FAQ</a>
+          </nav>
+          <button type="button" class="pill outline" data-action="history">
+            <svg class="icon" aria-hidden="true"><use href="#history"/></svg>My results
+          </button>
+          <button type="button" id="toggle" class="icon-button" aria-expanded="false" aria-controls="navigation" aria-label="Menu">
+            <svg class="icon" aria-hidden="true"><use href="#menu"/></svg>
+          </button>
+        </div>
+      </header>
+      <section class="wrap hero" id="intro" aria-labelledby="title">
+        <h1 id="title">The <em>Big Five</em><br>Personality Test</h1>
+        <p>Discover how you think, feel, and connect with others through five core personality traits.</p>
+        <div class="actions">
+          <button class="pill primary" data-action="start">
+            <span>Start the test</span><svg class="icon" aria-hidden="true"><use href="#arrow"/></svg>
+          </button>
+          <button class="text-button" data-action="sample">
+            <svg class="icon" aria-hidden="true"><use href="#chart"/></svg>View sample results
+          </button>
+        </div>
+        <div class="benefits">
+          <span><svg class="icon" aria-hidden="true"><use href="#clock"/></svg>From 3 minutes</span>
+          <span><svg class="icon" aria-hidden="true"><use href="#lock"/></svg>Free &amp; private</span>
+        </div>
+        <noscript>This test needs JavaScript to score your answers in this browser.</noscript>
+      </section>
+    </div>
+
+    <section class="wrap traits" id="traits" aria-labelledby="traits-heading">
+      <h2 id="traits-heading">Explore the five traits</h2>
+      <div class="gallery">
+        <button data-trait="openness">
+          <span class="art openness"></span>
+          <strong>Openness</strong>
+          <span>Curiosity and imagination</span>
+        </button>
+        <button data-trait="conscientiousness">
+          <span class="art conscientiousness"></span>
+          <strong>Conscientiousness</strong>
+          <span>Organization and follow-through</span>
+        </button>
+        <button data-trait="extraversion">
+          <span class="art extraversion"></span>
+          <strong>Extraversion</strong>
+          <span>Social energy and enthusiasm</span>
+        </button>
+        <button data-trait="agreeableness">
+          <span class="art agreeableness"></span>
+          <strong>Agreeableness</strong>
+          <span>Compassion and cooperation</span>
+        </button>
+        <button data-trait="neuroticism">
+          <span class="art neuroticism"></span>
+          <strong>Neuroticism</strong>
+          <span>Sensitivity to stress</span>
+        </button>
+      </div>
+    </section>
+
+    <section id="social" aria-labelledby="social-heading">
+      <div class="wrap social-grid">
+        <div class="social-copy">
+          <p class="eyebrow">Interpersonal style</p>
+          <h2 id="social-heading">How do you <em>connect?</em></h2>
+          <p>In a lively conversation, do you take the lead or give someone else room to speak? Explore eight ways you relate to other people.</p>
+          <div class="benefits">
+            <span><svg class="icon" aria-hidden="true"><use href="#clock"/></svg>5–8 minutes</span>
+            <span>32 questions</span>
+          </div>
+          <button class="pill primary" data-action="social">
+            <span>Take the style test</span><svg class="icon" aria-hidden="true"><use href="#arrow"/></svg>
+          </button>
+        </div>
+        <div class="social-demo" hidden>
+          <h3>Sample profile</h3>
+          <p>Choose a score to explore it.</p>
+          <div id="sample-profile"></div>
+        </div>
+      </div>
+    </section>
+
+    <section id="how" aria-labelledby="how-heading">
+      <div class="wrap steps">
+        <div>
+          <h2 id="how-heading">How it works</h2>
+          <button class="pill primary" data-action="start">
+            <span>Start the test</span><svg class="icon" aria-hidden="true"><use href="#arrow"/></svg>
+          </button>
+        </div>
+        <ol>
+          <li><h3>Choose a test</h3><p>Pick a Big Five profile with 20, 50 or 120 questions, or explore how you relate to others with the 32-question Interpersonal Style test.</p></li>
+          <li><h3>Rate each statement</h3><p>Think about how you usually act. Choose one of five responses. You can go back or pause at any time.</p></li>
+          <li><h3>Explore your profile</h3><p>See your scores right away. Select one for an everyday example and a question to reflect on.</p></li>
+        </ol>
+      </div>
+    </section>
+
+    <section id="faq" class="wrap faq" aria-labelledby="faq-heading">
+      <h2 id="faq-heading">Common questions</h2>
+      <div>
+        <details>
+          <summary>What does OCEAN mean?</summary>
+          <p>OCEAN stands for Openness, Conscientiousness, Extraversion, Agreeableness and Neuroticism. Each trait is a spectrum. You get a score for all five, so you can see how they fit together.</p>
+        </details>
+        <details>
+          <summary>Which questionnaires do you use?</summary>
+          <p>We use public-domain questionnaires from the International Personality Item Pool (IPIP). The Big Five forms are the <a href="https://ipip.ori.org/MiniIPIPKey.htm">Mini-IPIP</a>, <a href="https://ipip.ori.org/new_ipip-50-item-scale.htm">IPIP Big-Five Factor Markers</a> and <a href="https://ipip.ori.org/30FacetNEO-PI-RItems.htm">IPIP-NEO-120</a>.</p>
+          <p>Interpersonal Style uses Markey and Markey’s <a href="https://ipip.ori.org/newIPIP-IPCSurvey.htm">IPIP Interpersonal Circumplex</a>. Its eight scores describe different social behaviours. We use everyday names for the <a href="https://ipip.ori.org/newIPIP-IPCScoringKey.htm">original scales</a>.</p>
+        </details>
+        <details>
+          <summary>Which test should I choose?</summary>
+          <p>Try the 50-question Big Five for a general profile. The 20-question version gives you a quick overview. The 120-question form adds 30 facets and asks about feelings and voting preferences. Choose a shorter version if those topics don’t suit you.</p>
+          <p>Choose <a href="#social">Interpersonal Style</a> if you’re curious about how you act around people. It has its own scores. If you repeat a test, compare results from the same form.</p>
+        </details>
+        <details>
+          <summary>How should I read my scores?</summary>
+          <p>Each score is an average from 1 to 5. We reverse Big Five items that point in the opposite direction. Higher numbers suggest more of that tendency. There’s no ideal score, and the results don’t rank you against other people.</p>
+          <p>Everyday examples follow your ratings. Scores from 2.5 to 3.5 get an example near the midpoint. The other examples illustrate either end of the scale. Think about where they fit your own experience.</p>
+          <p>These tests are for people aged 13 and up. Use them for self-reflection. They’re unsuitable for diagnosis or hiring decisions.</p>
+        </details>
+        <details>
+          <summary>Where are my answers saved?</summary>
+          <p>This page scores your answers in your browser. You can come back here on the same device to resume a test or see, download and delete a result under My results. Anyone with access to this browser profile can also see it.</p>
+          <p>Unfinished tests expire after 30 days of inactivity. Completed results stay until you delete them or clear site data. Browser settings and private browsing may clear data sooner. Your Telegram bot history is separate.</p>
+        </details>
+      </div>
+    </section>
+  </main>
+  <footer class="wrap">
+    <a href="#top" class="brand"><img src="/assets/mark.svg" alt="" width="34" height="34">OCEAN</a>
+    <span>For self-reflection · Ages 13+</span>
+    <button class="text-button" data-action="privacy">Privacy</button>
+  </footer>
+  <dialog aria-labelledby="panel-title" closedby="any">
+    <button type="button" class="icon-button close" aria-label="Close" data-action="close">
+      <svg class="icon" aria-hidden="true"><use href="#close"/></svg>
+    </button>
+    <div id="panel"></div>
+  </dialog>
+</body>
+</html>

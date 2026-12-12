@@ -5,12 +5,12 @@ from dataclasses import dataclass
 from statistics import fmean
 from types import MappingProxyType
 
-from ocean_bot.domain.questionnaire import Questionnaire, Trait
+from ocean_bot.domain.questionnaire import Questionnaire, Scale
 
 
 @dataclass(frozen=True, slots=True)
 class ScoreResult:
-    raw_scores: Mapping[Trait, float]
+    raw_scores: Mapping[Scale, float]
     scored_answers: Mapping[str, int]
     facet_scores: Mapping[str, float] = MappingProxyType({})
 
@@ -27,7 +27,7 @@ def score_questionnaire(
         raise ValueError(f"Answer set mismatch; missing={missing}, unexpected={unexpected}")
 
     scored_answers: dict[str, int] = {}
-    scores_by_trait: dict[Trait, list[int]] = {}
+    scores_by_trait: dict[Scale, list[int]] = {}
     scores_by_facet: dict[str, list[int]] = {}
     for item in questionnaire.items:
         answer = answers[item.id]

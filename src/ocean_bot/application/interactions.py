@@ -19,8 +19,15 @@ from ocean_bot.application.assessments import (
     StorageUnavailable,
     SyncBacklogExceeded,
 )
+from ocean_bot.application.presentation import (
+    FACET_DESCRIPTIONS,
+    GUIDES,
+    MODE_CHOICES,
+    question_prompt,
+    response_labels,
+)
 from ocean_bot.domain.assessment import Assessment, AssessmentStatus, AssessmentView
-from ocean_bot.domain.questionnaire import Questionnaire, Trait
+from ocean_bot.domain.questionnaire import INTERPERSONAL_ID, Questionnaire, Trait, scale_type
 
 _logger = logging.getLogger(__name__)
 
@@ -64,33 +71,14 @@ class InteractionOutcome:
 
 
 PRIVACY_SUMMARY = (
-    "Big Five self-reflection for people aged 13 or older.\n\n"
+    "Explore your personality. You must be 13 or older to take a test.\n"
+    "Choose the Big Five (20, 50 or 120 questions) or Interpersonal Style "
+    "(32 questions). Start with Quick for a 3–5 minute overview.\n\n"
     "After you accept, the bot stores your Telegram numeric ID, language code if provided, "
     "consent and assessment timestamps, questionnaire details, answers, and results. "
     "Required analytics help operate and improve the bot. "
     "Use /privacy for storage, retention, and deletion details. Results are not clinical advice."
 )
-
-_TRAIT_LABELS = {
-    Trait.OPENNESS: "Openness",
-    Trait.CONSCIENTIOUSNESS: "Conscientiousness",
-    Trait.EXTRAVERSION: "Extraversion",
-    Trait.AGREEABLENESS: "Agreeableness",
-    Trait.NEUROTICISM: "Neuroticism",
-}
-_MODE_CHOICES = {
-    "mini-ipip-20": ("Quick", "3-5 min", "Recommended for a first look at the five traits."),
-    "ipip-50": ("Detailed", "8-12 min", "More questions about the same five traits."),
-    "ipip-120": ("Facet profile", "18-25 min", "Includes six facets for each trait."),
-}
-
-_REFLECTIONS = {
-    Trait.OPENNESS: "How much do you seek new ideas and experiences?",
-    Trait.CONSCIENTIOUSNESS: "How do structure and follow-through show up in your routines?",
-    Trait.EXTRAVERSION: "Which social settings tend to give you energy?",
-    Trait.AGREEABLENESS: "How do you balance cooperation with your own boundaries?",
-    Trait.NEUROTICISM: "What situations tend to intensify or settle your emotions?",
-}
 
 
 def _progress_bar(current: int, total: int, width: int = 10) -> str:
@@ -291,7 +279,8 @@ class AssessmentInteraction:
                 InteractionReply(
                     f"You have {prompt.answered_count} saved {answer_label}. "
                     "You can close the chat and use /test to resume within 30 days "
-                    "of your last activity. Ending this assessment means you can't resume it.",
+                    "of your last activity. Ending this assessment means you can't resume it. "
+                    "After you end it, you can keep or delete just this test and its answers.",
                     (
                         (InteractionButton("Keep answering", CallbackIntent("assessment.resume")),),
                         (
@@ -334,7 +323,73 @@ class AssessmentInteraction:
                 now,
                 {"questionnaire_id": transition.view.questionnaire_id},
             )
-        return self._edit("Assessment cancelled. Use /test to start again.")
+        return self._cancelled_reply(transition.view)
+
+    def _cancelled_reply(self, assessment: AssessmentView) -> InteractionOutcome:
+        count = assessment.answered_count
+        label = "answer" if count == 1 else "answers"
+        return InteractionOutcome(
+            (
+                InteractionReply(
+                    f"Assessment cancelled. This test and {count} saved {label} remain on file. "
+                    "Use /test to start again or remove just this test below.",
+                    (
+                        (
+                            InteractionButton(
+                                "Delete this cancelled test",
+                                CallbackIntent("cancel.delete", (assessment.id,)),
+                            ),
+                        ),
+                    ),
+                    Delivery.EDIT,
+                ),
+            )
+        )
+
+    async def cancelled_test(
+        self, telegram_user_id: int, assessment_id: str, *, confirm: bool
+    ) -> InteractionOutcome:
+        try:
+            assessment = await self._assessments.get(telegram_user_id, assessment_id)
+            if assessment.status is not AssessmentStatus.CANCELLED:
+                raise StaleInput("This assessment is not cancelled")
+        except (AssessmentNotFound, StaleInput) as error:
+            return self._assessment_recovery(error)
+        if not confirm:
+            return self._cancelled_reply(assessment)
+        questionnaire = self._matching_questionnaire(assessment)
+        title = questionnaire.title if questionnaire else assessment.questionnaire_id
+        started = assessment.started_at.astimezone(UTC).strftime("%d %b %Y, %H:%M:%S UTC")
+        return InteractionOutcome(
+            (
+                InteractionReply(
+                    f"Permanently delete this cancelled test and its answers?\n\n"
+                    f"{title} · Started {started}\n\n"
+                    "Your other tests, account and activity records stay. Earlier messages "
+                    "and downloaded files stay with you.",
+                    (
+                        (
+                            InteractionButton(
+                                "Keep", CallbackIntent("cancel.keep", (assessment_id,))
+                            ),
+                            InteractionButton(
+                                "Delete test", CallbackIntent("cancel.erase", (assessment_id,))
+                            ),
+                        ),
+                    ),
+                    Delivery.EDIT,
+                ),
+            )
+        )
+
+    async def erase_cancelled(
+        self, telegram_user_id: int, assessment_id: str
+    ) -> InteractionOutcome:
+        try:
+            await self._assessments.delete_cancelled(telegram_user_id, assessment_id)
+        except (AssessmentNotFound, StaleInput) as error:
+            return self._assessment_recovery(error)
+        return self._edit("Cancelled test and answers deleted. Use /test to start or resume.")
 
     def _assessment_recovery(self, error: AssessmentNotFound | StaleInput) -> InteractionOutcome:
         text = (
@@ -363,13 +418,20 @@ class AssessmentInteraction:
         return InteractionOutcome((self._history_reply(history, page),))
 
     async def view_result(
-        self, telegram_user_id: int, assessment_id: str, facet_group: str | None = None
+        self,
+        telegram_user_id: int,
+        assessment_id: str,
+        facet_group: str | None = None,
+        *,
+        examples: bool = False,
     ) -> InteractionOutcome:
         try:
             result = await self._saved_result(telegram_user_id, assessment_id)
         except AssessmentNotFound:
             return await self.history_page(telegram_user_id, 0)
-        if facet_group is None:
+        if examples:
+            reply = self._examples_reply(result)
+        elif facet_group is None:
             reply = self._result_reply(result, Delivery.EDIT)
         else:
             facets = self._facet_groups(result).get(facet_group)
@@ -442,13 +504,18 @@ class AssessmentInteraction:
 
     def _mode_reply(self, delivery: Delivery = Delivery.SEND) -> InteractionReply:
         rows: list[tuple[InteractionButton, ...]] = []
-        descriptions = ["Choose an assessment"]
-        for questionnaire_id, (label, duration, detail) in _MODE_CHOICES.items():
+        descriptions = [
+            "Choose an assessment\nClose the chat anytime. Use /test to pick up where you left off."
+        ]
+        for questionnaire_id, (label, duration, detail) in MODE_CHOICES.items():
             questionnaire = self._questionnaires.get(questionnaire_id)
             if questionnaire is None:
                 continue
             count = len(questionnaire.items)
-            descriptions.append(f"{label} · {count} questions · {duration}\n{detail}")
+            title = label if questionnaire_id == INTERPERSONAL_ID else f"Big Five · {label}"
+            if questionnaire_id == "mini-ipip-20":
+                detail = "Recommended for a first look at your five traits."
+            descriptions.append(f"{title} · {count} questions · {duration}\n{detail}")
             rows.append((InteractionButton(label, CallbackIntent("mode", (questionnaire.id,))),))
         return InteractionReply("\n\n".join(descriptions), tuple(rows), delivery)
 
@@ -462,27 +529,12 @@ class AssessmentInteraction:
             raise ValueError("Only an active assessment can render a question")
         item = next(item for item in questionnaire.items if item.id == assessment.current_item_id)
         progress = assessment.answered_count + 1
-        scale_labels = (
-            (
-                "Very inaccurate",
-                "Moderately inaccurate",
-                "Neither accurate nor inaccurate",
-                "Moderately accurate",
-                "Very accurate",
-            )
-            if questionnaire.id == "ipip-120"
-            else (
-                "Strongly disagree",
-                "Disagree",
-                "Neutral",
-                "Agree",
-                "Strongly agree",
-            )
-        )
+        scale_labels = response_labels(questionnaire.id)
         text = (
             f"<b>Question {progress} of {assessment.total_items}</b>\n"
             f"<code>{_progress_bar(progress, assessment.total_items)}</code>\n\n"
-            f"<b>{escape(item.text)}</b>"
+            f"<b>{escape(item.text)}</b>\n"
+            f"{escape(question_prompt(questionnaire.id))}"
         )
         answers = tuple(
             (
@@ -512,24 +564,25 @@ class AssessmentInteraction:
     def _result_reply(
         self, assessment: AssessmentView, delivery: Delivery = Delivery.SEND
     ) -> InteractionReply:
+        social = assessment.questionnaire_id == INTERPERSONAL_ID
+        heading = "Interpersonal style" if social else "Big Five"
+        scales = [s for s in scale_type(assessment.questionnaire_id) if s in assessment.scores]
         score_lines = [
-            f"<b>{_TRAIT_LABELS[trait]}</b>  {assessment.scores[trait]:.2f} / 5"
-            for trait in Trait
-            if trait in assessment.scores
+            f"<b>{escape(GUIDES[s].name)}</b>  {assessment.scores[s]:.2f} / 5" for s in scales
         ]
-        prompts = [_REFLECTIONS[trait] for trait in Trait if trait in assessment.scores][:2]
+        prompts = [GUIDES[s].prompt for s in scales[:2]]
         text = "\n".join(
             [
-                "<b>Big Five results</b>",
+                f"<b>{heading} results</b>",
                 self._result_identity(assessment),
                 "",
                 *score_lines,
                 "",
-                "Each score averages your scored answers for that trait on a 1–5 scale. "
-                "Higher scores suggest more of that trait. Population percentiles are not shown.",
+                "Each score is an average from 1 to 5. Higher numbers suggest more of "
+                "that tendency. There’s no ideal score. Population percentiles are not shown.",
                 "",
                 "<b>Questions for reflection</b>",
-                *(f"• {prompt}" for prompt in prompts),
+                *(f"• {escape(prompt)}" for prompt in prompts),
                 "",
                 "<i>For self-reflection only. This is not a clinical assessment.</i>",
             ]
@@ -537,13 +590,18 @@ class AssessmentInteraction:
         facet_buttons = tuple(
             (
                 InteractionButton(
-                    f"{_TRAIT_LABELS[Trait(group)]} facets" if group != "other" else "Saved facets",
+                    f"{GUIDES[Trait(group)].name} facets" if group != "other" else "Saved facets",
                     CallbackIntent("result.facets", (assessment.id, group)),
                 ),
             )
             for group in self._facet_groups(assessment)
         )
         buttons = (
+            (
+                InteractionButton(
+                    "Everyday examples", CallbackIntent("result.examples", (assessment.id,))
+                ),
+            ),
             *facet_buttons,
             (InteractionButton("Saved results", CallbackIntent("history.page", ("0",))),),
             (
@@ -553,6 +611,27 @@ class AssessmentInteraction:
             ),
         )
         return InteractionReply(text, buttons, delivery, TextFormat.HTML)
+
+    def _examples_reply(self, assessment: AssessmentView) -> InteractionReply:
+        lines = [
+            "<b>Everyday examples</b>",
+            self._result_identity(assessment),
+            "",
+            "These examples follow your ratings around the midpoint of 3. "
+            "Consider which fit your experience.",
+        ]
+        for scale in scale_type(assessment.questionnaire_id):
+            if scale in assessment.scores:
+                guide = GUIDES[scale]
+                score = assessment.scores[scale]
+                lines.extend(
+                    (
+                        "",
+                        f"<b>{escape(guide.name)}</b>  {score:.2f} / 5",
+                        escape(guide.example(score)),
+                    )
+                )
+        return self._summary_link(assessment, "\n".join(lines))
 
     def _facet_groups(self, assessment: AssessmentView) -> dict[str, dict[str, float]]:
         remaining = dict(assessment.facet_scores)
@@ -569,15 +648,23 @@ class AssessmentInteraction:
     def _facet_reply(
         self, assessment: AssessmentView, group: str, facets: Mapping[str, float]
     ) -> InteractionReply:
-        label = "Saved facets" if group == "other" else f"{_TRAIT_LABELS[Trait(group)]} facets"
+        label = "Saved facets" if group == "other" else f"{GUIDES[Trait(group)].name} facets"
         text = "\n".join(
             [
                 f"<b>{label}</b>",
                 self._result_identity(assessment),
                 "",
-                *(f"• {escape(name)}: {score:.2f} / 5" for name, score in facets.items()),
+                "Each facet averages four answers. Use it as a starting point for reflection.",
             ]
         )
+        for name, score in facets.items():
+            text += f"\n\n• {escape(name)}: {score:.2f} / 5"
+            if name in FACET_DESCRIPTIONS:
+                text += "\n" + escape(FACET_DESCRIPTIONS[name])
+        return self._summary_link(assessment, text)
+
+    @staticmethod
+    def _summary_link(assessment: AssessmentView, text: str) -> InteractionReply:
         buttons = (
             (
                 InteractionButton(

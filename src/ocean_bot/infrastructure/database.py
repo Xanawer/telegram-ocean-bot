@@ -31,7 +31,8 @@ from ocean_bot.application.analytics import AnalyticsEvent, AnalyticsRecord
 from ocean_bot.application.assessments import ActiveAssessmentExists, StaleInput, StoredAssessment
 from ocean_bot.application.data_rights import RevisionedUserData, StoredUserData
 from ocean_bot.domain.assessment import Assessment, AssessmentStatus, UserRecord
-from ocean_bot.domain.questionnaire import Trait
+from ocean_bot.domain.questionnaire import scale_type
+from ocean_bot.infrastructure.local import LocalStorageGuard
 
 _logger = logging.getLogger(__name__)
 
@@ -183,13 +184,17 @@ class SqlAssessmentRepository:
         outbox: SyncOutboxWriter | None = None,
         transition_events: AssessmentEventWriter | None = None,
         storage_label: str = "remote",
+        storage_guard: LocalStorageGuard | None = None,
     ) -> None:
         self._sessions = sessions
         self._outbox = outbox
         self._transition_events = transition_events
         self._storage_label = storage_label
+        self._storage_guard = storage_guard
 
     async def save_user(self, user: UserRecord) -> None:
+        if self._storage_guard is not None:
+            await self._storage_guard.ensure_writable()
         async with self._sessions() as session, session.begin():
             model = await session.get(UserModel, user.telegram_user_id)
             if model is None:
@@ -218,6 +223,8 @@ class SqlAssessmentRepository:
             )
 
     async def create_assessment(self, assessment: Assessment) -> StoredAssessment:
+        if self._storage_guard is not None:
+            await self._storage_guard.ensure_writable(starting_new_assessment=True)
         async with self._sessions() as session, session.begin():
             values = self._model_values(assessment)
             session.add(AssessmentModel(id=assessment.id, revision=0, **values))
@@ -235,6 +242,8 @@ class SqlAssessmentRepository:
         assessment: Assessment,
         event: AnalyticsEvent | None = None,
     ) -> StoredAssessment:
+        if self._storage_guard is not None:
+            await self._storage_guard.ensure_writable()
         if not isinstance(stored.token, int):
             raise TypeError("Invalid SQL persistence token")
         expected_revision = stored.token
@@ -463,6 +472,7 @@ class SqlAssessmentRepository:
 
     @staticmethod
     def _to_domain(model: AssessmentModel) -> Assessment:
+        scales = scale_type(model.questionnaire_id)
         return Assessment(
             id=model.id,
             telegram_user_id=model.telegram_user_id,
@@ -470,7 +480,7 @@ class SqlAssessmentRepository:
             questionnaire_version=model.questionnaire_version,
             status=AssessmentStatus(model.status),
             answers=tuple(model.answers.items()),
-            scores=tuple((Trait(name), value) for name, value in model.scores.items()),
+            scores=tuple((scales(name), value) for name, value in model.scores.items()),
             facet_scores=tuple(model.facet_scores.items()),
             started_at=_as_utc(model.started_at),
             updated_at=_as_utc(model.updated_at),
@@ -487,11 +497,15 @@ class SqlAnalyticsRepository:
         self,
         sessions: async_sessionmaker[AsyncSession],
         outbox: SyncOutboxWriter | None = None,
+        storage_guard: LocalStorageGuard | None = None,
     ) -> None:
         self._sessions = sessions
         self._outbox = outbox
+        self._storage_guard = storage_guard
 
     async def add_event(self, event: AnalyticsRecord) -> None:
+        if self._storage_guard is not None:
+            await self._storage_guard.ensure_writable()
         async with self._sessions() as session, session.begin():
             await self.add_event_in_session(session, event)
 

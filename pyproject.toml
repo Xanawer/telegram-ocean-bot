@@ -1,7 +1,7 @@
 [project]
 name = "telegram-ocean-bot"
 version = "0.1.0"
-description = "A privacy-conscious Telegram bot for IPIP Big Five assessments"
+description = "Browser and Telegram assessments for the IPIP Big Five and Interpersonal Circumplex"
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
