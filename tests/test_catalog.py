@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 from ocean_bot.domain.catalog import load_bundled_questionnaires
-from ocean_bot.domain.questionnaire import Trait
+from ocean_bot.domain.questionnaire import INTERPERSONAL_ID, InterpersonalScale, Trait
 from ocean_bot.domain.scoring import score_questionnaire
 
 
@@ -55,6 +55,10 @@ def test_bundled_questionnaires_match_published_item_counts_and_keys() -> None:
             "2eb6bc85e59d991fa3703856210fb0214c15f98276eb50948de387d0969215e1",
         ),
         (
+            "ipip_ipc_32.json",
+            "81d8ad98dd60e15d69680eae6f215d462efbd0bca5aafc16ba3d6cb0f537a606",
+        ),
+        (
             "ipip_120.json",
             "a38df4704595c05f6ae19e32e92e8fbec4a2168312cc7e029b55ad9241d07552",
         ),
@@ -71,6 +75,7 @@ def test_instrument_wording_order_and_keys_match_verified_snapshots(
 def test_all_published_keys_produce_fixed_worked_scores() -> None:
     catalog = load_bundled_questionnaires()
     expected = {
+        INTERPERSONAL_ID: {scale: 5.0 for scale in InterpersonalScale},
         "mini-ipip-20": {
             Trait.EXTRAVERSION: 3.0,
             Trait.AGREEABLENESS: 3.0,
@@ -96,3 +101,72 @@ def test_all_published_keys_produce_fixed_worked_scores() -> None:
     for questionnaire_id, questionnaire in catalog.items():
         answers = {item.id: 5 for item in questionnaire.items}
         assert score_questionnaire(questionnaire, answers).raw_scores == expected[questionnaire_id]
+
+
+def test_interpersonal_survey_order_and_published_octant_keys() -> None:
+    survey = load_bundled_questionnaires()[INTERPERSONAL_ID]
+    assert len(survey.items) == 32
+    assert all(not item.reverse and item.facet is None for item in survey.items)
+    # Independent of the JSON grouping, transcribed from the IPIP-IPC scoring key.
+    expected = {
+        "PA": [6, 14, 22, 30],
+        "BC": [7, 15, 23, 31],
+        "DE": [8, 16, 24, 32],
+        "FG": [1, 9, 17, 25],
+        "HI": [2, 10, 18, 26],
+        "JK": [3, 11, 19, 27],
+        "LM": [4, 12, 20, 28],
+        "NO": [5, 13, 21, 29],
+    }
+    assert {
+        scale.value: [i for i, item in enumerate(survey.items, 1) if item.trait is scale]
+        for scale in InterpersonalScale
+    } == expected
+    responses = [
+        4,
+        3,
+        3,
+        5,
+        4,
+        2,
+        1,
+        2,
+        4,
+        3,
+        2,
+        4,
+        5,
+        3,
+        2,
+        2,
+        5,
+        3,
+        4,
+        5,
+        3,
+        2,
+        2,
+        2,
+        4,
+        2,
+        4,
+        5,
+        4,
+        4,
+        1,
+        3,
+    ]
+    result = score_questionnaire(
+        survey, {item.id: rating for item, rating in zip(survey.items, responses, strict=True)}
+    )
+    assert result.raw_scores == {
+        "PA": 2.75,
+        "BC": 1.5,
+        "DE": 2.25,
+        "FG": 4.25,
+        "HI": 2.75,
+        "JK": 3.25,
+        "LM": 4.75,
+        "NO": 4.0,
+    }
+    assert not result.facet_scores

@@ -40,14 +40,14 @@ async def bot(tmp_path, monkeypatch):
         await modules.close()
 
 
-async def _update(bot, text, *, callback=False):
+async def _update(bot, text, *, callback=False, user_id=42):
     modules, delivery = bot
     delivery.reset_mock()
-    user = {"id": 42, "is_bot": False, "first_name": "Tester"}
+    user = {"id": user_id, "is_bot": False, "first_name": "Tester"}
     message = {
         "message_id": 1,
         "date": 0,
-        "chat": {"id": 42, "type": "private"},
+        "chat": {"id": user_id, "type": "private"},
         "from": user,
         "text": text,
     }
@@ -77,6 +77,51 @@ async def _complete(assessments, now):
         transition = await assessments.answer(42, run.id, item, 3, now)
         run = transition.view
     return run.id
+
+
+async def test_delete_only_a_cancelled_test_even_if_a_new_one_has_started(bot) -> None:
+    modules, _ = bot
+    service = modules.database.assessments
+    now = datetime.now(UTC)
+    await service.accept_terms(42, "en", now)
+    completed = await _complete(service, now)
+    active = await service.start(42, "ipip-ipc-32", now)
+    await service.answer(42, active.id, active.current_item_id, 4, now)
+
+    async def tap(data, user_id=42):
+        [reply] = await _update(bot, data, callback=True, user_id=user_id)
+        markup = reply.keywords.get("reply_markup")
+        buttons = {
+            b.text: b.callback_data
+            for row in (markup.inline_keyboard if markup else [])
+            for b in row
+        }
+        assert all(len(code.encode()) <= 64 for code in buttons.values())
+        return reply.args[0], buttons
+
+    _, choices = await tap(f"c:{active.id}")
+    text, cancelled = await tap(choices["End assessment"])
+    assert "1 saved answer" in text
+    question, confirm = await tap(cancelled["Delete this cancelled test"])
+    assert "Interpersonal Style" in question and "Permanently" in question
+    assert (await tap(confirm["Keep"]))[1] == cancelled
+    assert (await service.get(42, active.id)).answered_count == 1
+    _, confirm = await tap(cancelled["Delete this cancelled test"])
+    erase = confirm["Delete test"]
+    assert "out of date" in (await tap(erase, user_id=43))[0]
+    assert (await service.get(42, active.id)).answered_count == 1
+
+    newer = await service.start(42, "ipip-50", now)
+    for other in (completed, newer.id):
+        assert "out of date" in (await tap(erase.replace(active.id, other)))[0]
+    assert "answers deleted" in (await tap(erase))[0]
+    assert "out of date" in (await tap(erase))[0]
+    [document] = await _update(bot, "/export")
+    assert {row["id"] for row in json.loads(document.args[0].data)["assessments"]} == {
+        completed,
+        newer.id,
+    }
+    assert (await service.resume(42, now)).id == newer.id
 
 
 async def test_declining_a_stale_prompt_leaves_saved_data_available(bot) -> None:
@@ -136,6 +181,7 @@ async def test_failed_storage_reads_offer_retry_then_deliver_saved_data(bot) -> 
         ("/results", False, "/results", "assessments"),
         ("history:page:0", True, "/results", "assessments"),
         (f"result:view:{first}", True, "/results", "assessments"),
+        (f"re:{first}", True, "/results", "assessments"),
         (f"rf:{first}:openness", True, "/results", "assessments"),
         (f"result:delete:{second}", True, "/results", "assessments"),
         (f"result:confirm:{second}", True, "/results", "assessments"),
@@ -219,3 +265,14 @@ async def test_privacy_notice_matches_configured_storage(mode, storage, tmp_path
     assert "Answers remain stored" in notice
     assert "/results" in notice and "/delete_me" in notice
     assert "privacy@example.test" in notice
+
+
+async def test_privacy_notice_uses_the_public_provider_description(bot) -> None:
+    modules, _ = bot
+    location = "Railway hosts this bot in Amsterdam, Netherlands."
+    modules.dispatcher["data_location"] = location
+    [reply] = await _update(bot, "/privacy")
+    assert location in reply.args[0]
+    assert "privacy@example.test" in reply.args[0]
+    assert "sqlite+" not in reply.args[0]
+    assert "test-token" not in reply.args[0]

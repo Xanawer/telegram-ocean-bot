@@ -49,7 +49,8 @@ def test_runtime_cli_advertises_service_and_job_commands() -> None:
         text=True,
     )
 
-    assert "{serve,retention,set-webhook,sync}" in completed.stdout
+    for command in ("serve", "serve-webhook", "retention", "set-webhook", "check-webhook", "sync"):
+        assert command in completed.stdout
 
 
 def test_retention_cli_runs_one_cycle_without_constructing_telegram(tmp_path: Path) -> None:
@@ -182,6 +183,8 @@ async def test_set_webhook_constructs_only_telegram_dependency() -> None:
     fake_bot.set_webhook.assert_awaited_once_with(
         "https://bot.example.com/telegram/webhook",
         secret_token="s" * 32,
+        allowed_updates=["message", "callback_query"],
+        drop_pending_updates=False,
     )
     fake_bot.session.close.assert_awaited_once()
 
@@ -213,6 +216,9 @@ async def test_webhook_health_checks_database_without_startup_side_effects() -> 
     )
 
     async with TestClient(TestServer(Runtime(settings).webhook_app())) as client:
+        homepage = await client.get("/")
+        assert homepage.content_type == "text/html"
+        assert "OCEAN" in await homepage.text()
         live = await client.get("/live")
         live_body = await live.json()
         ready = await client.get("/health")

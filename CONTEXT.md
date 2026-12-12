@@ -16,9 +16,12 @@ in the Telegram adapter.
 
 ## Questionnaire
 
-A versioned, ordered set of public-domain IPIP items and scoring keys. Quick mode uses the
-20-item Mini-IPIP; detailed mode uses the 50-item IPIP Big-Five Factor Markers; facet mode
-uses the 120-item IPIP-NEO-120 with six facets per domain.
+A versioned, ordered set of public-domain IPIP items and scoring keys. Quick uses the
+20-item Mini-IPIP. Detailed uses the 50-item IPIP Big-Five Factor Markers. Facet profile
+uses the 120-item IPIP-NEO-120 with six facets per domain. Interpersonal Style uses
+the 32-item IPIP-IPC. Its eight codes identify separate scale scores in the
+same JSON fields as the five Big Five scores. The questionnaire ID determines which
+scale names apply. Scores stay attached to the form and version used to collect them.
 
 ## User data rights
 
@@ -32,9 +35,16 @@ Required pseudonymous events and anonymous counters used to operate and improve 
 An analytics recording failure after an Assessment transition is logged but does not
 prevent the user interaction from completing.
 
+## Storage on a single volume
+
+In `local` mode, one SQLite database owns the bot's records. There are no remote
+operations. When switching from a replicated setup, reconcile prior history
+and check for pending jobs first. In website-only mode all answers and results
+stay in the browser and no bot storage is opened.
+
 ## Local replication
 
-The single Railway bot replica commits active assessment state and transition
+In `authoritative` mode the single Railway bot replica commits assessment state and transition
 analytics to SQLite on a persistent Volume. A durable outbox batches complete,
 revisioned snapshots and idempotent analytics events to Supabase. SQLite owns
 active and pending state; Supabase owns confirmed history. Shadow mode keeps

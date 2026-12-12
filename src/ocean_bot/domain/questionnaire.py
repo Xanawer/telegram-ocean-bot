@@ -12,11 +12,34 @@ class Trait(StrEnum):
     NEUROTICISM = "neuroticism"
 
 
+INTERPERSONAL_ID = "ipip-ipc-32"
+
+
+class InterpersonalScale(StrEnum):
+    """IPIP-IPC scale codes, clockwise from the top of the circumplex."""
+
+    ASSURED_DOMINANT = "PA"
+    GREGARIOUS_EXTRAVERTED = "NO"
+    WARM_AGREEABLE = "LM"
+    UNASSUMING_INGENUOUS = "JK"
+    UNASSURED_SUBMISSIVE = "HI"
+    ALOOF_INTROVERTED = "FG"
+    COLD_HEARTED = "DE"
+    ARROGANT_CALCULATING = "BC"
+
+
+type Scale = Trait | InterpersonalScale
+
+
+def scale_type(questionnaire_id: str) -> type[InterpersonalScale] | type[Trait]:
+    return InterpersonalScale if questionnaire_id == INTERPERSONAL_ID else Trait
+
+
 @dataclass(frozen=True, slots=True)
 class Item:
     id: str
     text: str
-    trait: Trait
+    trait: Scale
     reverse: bool
     facet: str | None = None
 

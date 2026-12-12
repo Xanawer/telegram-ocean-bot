@@ -34,6 +34,13 @@ def test_webhook_requires_an_authentication_secret() -> None:
     [
         ("http://example.com", "x" * 32),
         ("https://example.com", "too-short"),
+        ("https://example.com", "s" * 257),
+        ("https://example.com", "+" * 32),
+        ("https://user:pass@example.com", "s" * 32),
+        ("https://example.com?foo", "s" * 32),
+        ("https://example.com#fragment", "s" * 32),
+        ("https://example.com:8080", "s" * 32),
+        ("https://a b.example.com", "s" * 32),
     ],
 )
 def test_webhook_requires_https_and_a_strong_secret(base_url: str, secret: str) -> None:

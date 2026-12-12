@@ -8,7 +8,6 @@ from dataclasses import dataclass
 from typing import Any
 
 from aiogram import Bot, Dispatcher
-from aiogram.types import BotCommand
 from aiogram.webhook.aiohttp_server import SimpleRequestHandler, setup_application
 from aiohttp import web
 from sqlalchemy import text
@@ -29,6 +28,13 @@ from ocean_bot.application.data_rights import (
 from ocean_bot.application.interactions import AssessmentInteraction
 from ocean_bot.application.retention import DataRetention, RetentionHealth, RetentionResult
 from ocean_bot.config import Settings
+from ocean_bot.deployment import (
+    COMMANDS,
+    UPDATE_TYPES,
+    WEBHOOK_PATH,
+    WebhookStatus,
+    inspect_webhook,
+)
 from ocean_bot.domain.catalog import load_bundled_questionnaires
 from ocean_bot.domain.questionnaire import Questionnaire
 from ocean_bot.infrastructure.database import (
@@ -58,8 +64,8 @@ from ocean_bot.infrastructure.replication import (
 )
 from ocean_bot.telegram.handlers import create_router
 from ocean_bot.telegram.middleware import RateLimitMiddleware, UserActionLocks
+from ocean_bot.website import add_website
 
-_WEBHOOK_PATH = "/telegram/webhook"
 _POLLING_TASK_CONCURRENCY = 200
 _REMOTE_QUERY_TIMEOUT_S = 15
 _logger = logging.getLogger(__name__)
@@ -99,12 +105,25 @@ class DatabaseModules:
     async def prepare(self, local_database_url: str | None) -> None:
         if self.local_engine is not None and local_database_url is not None:
             await upgrade_database(local_database_url)
+            if self.sync is None:
+                # A previously replicated volume must be drained before it runs on its own.
+                async with self.local_engine.connect() as connection:
+                    pending = await connection.scalar(
+                        text(
+                            "SELECT EXISTS (SELECT 1 FROM sync_outbox) "
+                            "OR EXISTS (SELECT 1 FROM deletion_tombstones)"
+                        )
+                    )
+                if pending:
+                    raise RuntimeError(
+                        "Resolve pending synchronization or deletions before using local mode"
+                    )
             if self.bootstrap is not None:
                 await self.bootstrap.run()
 
     async def close(self) -> None:
         await self.engine.dispose()
-        if self.local_engine is not None:
+        if self.local_engine is not None and self.local_engine is not self.engine:
             await self.local_engine.dispose()
 
 
@@ -143,7 +162,7 @@ class Runtime:
         try:
             await modules.prepare(self._settings.local_database_url)
             if modules.sync is None:
-                raise ValueError("Local storage mode is required for synchronization")
+                raise ValueError("Synchronization requires shadow or authoritative storage")
             return await modules.sync.drain()
         finally:
             await modules.close()
@@ -152,6 +171,15 @@ class Runtime:
         bot = self._bot()
         try:
             await self._configure_webhook(bot)
+        finally:
+            await bot.session.close()
+
+    async def check_webhook(self) -> WebhookStatus:
+        if not self._settings.webhook_base_url:
+            raise ValueError("Webhook configuration is required")
+        bot = self._bot()
+        try:
+            return await inspect_webhook(bot, self._settings.webhook_base_url.rstrip("/"))
         finally:
             await bot.session.close()
 
@@ -224,8 +252,14 @@ class Runtime:
                 )
             return web.json_response({"status": "ok"})
 
-        async def prepare_storage(_: web.Application) -> None:
-            await modules.database.prepare(self._settings.local_database_url)
+        async def storage_context(_: web.Application) -> AsyncIterator[None]:
+            # aiohttp starts cleanup contexts before ordinary on_startup callbacks.
+            # Migrate before the first retention/sync task and close after both stop.
+            try:
+                await modules.database.prepare(self._settings.local_database_url)
+                yield
+            finally:
+                await modules.close()
 
         async def configure_webhook(_: web.Application) -> None:
             await self._configure_webhook(modules.bot)
@@ -237,13 +271,11 @@ class Runtime:
             with contextlib.suppress(asyncio.CancelledError):
                 await task
 
-        async def cleanup(_: web.Application) -> None:
-            await modules.close()
-
         app = web.Application()
+        add_website(app, modules.database.questionnaires)
         app.router.add_get("/live", live)
         app.router.add_get("/health", ready)
-        app.on_startup.append(prepare_storage)
+        app.cleanup_ctx.append(storage_context)
         if self._settings.configure_webhook_on_startup:
             app.on_startup.append(configure_webhook)
         if self._settings.background_retention_enabled:
@@ -260,7 +292,6 @@ class Runtime:
                     await task
 
             app.cleanup_ctx.append(sync_context)
-        app.on_cleanup.append(cleanup)
         webhook = SimpleRequestHandler(
             dispatcher=modules.dispatcher,
             bot=modules.bot,
@@ -271,7 +302,7 @@ class Runtime:
         )
         # Not webhook.register(): it closes the bot session on shutdown, before aiohttp
         # drains in-flight requests. The cleanup hook closes it once they have finished.
-        app.router.add_route("POST", _WEBHOOK_PATH, webhook.handle)
+        app.router.add_route("POST", WEBHOOK_PATH, webhook.handle)
         setup_application(app, modules.dispatcher, bot=modules.bot)
         return app
 
@@ -286,31 +317,45 @@ class Runtime:
 
     def serve(self) -> None:
         if self._settings.webhook_enabled:
-            web.run_app(self.webhook_app(), port=self._settings.port)
+            web.run_app(self.webhook_app(), port=self._settings.port, access_log=None)
         else:
             asyncio.run(self.poll())
 
     def _database_modules(self) -> DatabaseModules:
-        engine = self._engine_factory(self._settings.database_url)
+        local_only = self._settings.storage_mode == "local"
+        local_url = self._settings.local_database_url or ""
+        engine = (
+            create_local_engine(local_url)
+            if local_only
+            else self._engine_factory(self._settings.database_url)
+        )
         sessions = session_factory(engine)
         questionnaires = load_bundled_questionnaires()
         references = UserReferences(self._settings.analytics_pepper.get_secret_value())
-        remote_assessments = SqlAssessmentRepository(sessions)
-        remote_analytics_repository = SqlAnalyticsRepository(sessions)
-        remote_rights = SqlUserDataRightsRepository(sessions)
+        guard = LocalStorageGuard(local_url) if local_only else None
+        primary_analytics = SqlAnalyticsRepository(sessions, storage_guard=guard)
+        primary_assessments = SqlAssessmentRepository(
+            sessions,
+            transition_events=(
+                LocalAssessmentEventWriter(primary_analytics, references) if local_only else None
+            ),
+            storage_label="local" if local_only else "remote",
+            storage_guard=guard,
+        )
+        primary_rights = SqlUserDataRightsRepository(sessions)
         assessments_repository: AssessmentRepository
         rights_repository: UserDataRightsRepository
         analytics_repository: AnalyticsRepository
-        local_engine: AsyncEngine | None = None
+        local_engine: AsyncEngine | None = engine if local_only else None
         sync: SyncService | None = None
         sync_health: SyncHealth | None = None
         bootstrap: LocalBootstrapService | None = None
-        if self._settings.local_storage_enabled:
-            local_engine = create_local_engine(self._settings.local_database_url or "")
+        if self._settings.storage_mode in ("authoritative", "shadow"):
+            local_engine = create_local_engine(local_url)
             local_sessions = session_factory(local_engine)
             outbox = SyncOutboxRepository(local_sessions)
             storage_guard = LocalStorageGuard(
-                self._settings.local_database_url or "",
+                local_url,
                 outbox.oldest_pending,
             )
             local_analytics_repository = SqlAnalyticsRepository(local_sessions, outbox=outbox)
@@ -334,7 +379,7 @@ class Runtime:
             sync_health = SyncHealth()
             assessments_repository = LocalFirstAssessmentRepository(
                 local_assessments,
-                remote_assessments,
+                primary_assessments,
                 outbox,
                 ReplicationMode(self._settings.storage_mode),
                 storage_guard,
@@ -344,43 +389,43 @@ class Runtime:
             )
             rights_repository = LocalFirstUserDataRightsRepository(
                 local_rights,
-                remote_rights,
+                primary_rights,
                 ReplicationMode(self._settings.storage_mode),
                 coordinator,
             )
             analytics_repository = (
                 AuthoritativeAnalyticsRepository(
                     local_analytics_repository,
-                    remote_analytics_repository,
+                    primary_analytics,
                     storage_guard,
                 )
                 if authoritative
                 else MirroringAnalyticsRepository(
                     local_analytics_repository,
-                    remote_analytics_repository,
+                    primary_analytics,
                 )
             )
             sync = SyncService(
                 outbox,
                 local_assessments,
                 local_analytics_repository,
-                remote_assessments,
-                remote_analytics_repository,
+                primary_assessments,
+                primary_analytics,
                 references,
                 local_rights,
-                remote_rights,
+                primary_rights,
                 coordinator,
             )
             if self._settings.storage_mode == ReplicationMode.SHADOW.value:
                 bootstrap = LocalBootstrapService(
                     local_assessments,
-                    remote_assessments,
+                    primary_assessments,
                     local_rights,
                 )
         else:
-            assessments_repository = RetryingAssessmentRepository(remote_assessments)
-            rights_repository = RetryingUserDataRightsRepository(remote_rights)
-            analytics_repository = RetryingAnalyticsRepository(remote_analytics_repository)
+            assessments_repository = RetryingAssessmentRepository(primary_assessments)
+            rights_repository = RetryingUserDataRightsRepository(primary_rights)
+            analytics_repository = RetryingAnalyticsRepository(primary_analytics)
         assessments = AssessmentService(assessments_repository, questionnaires)
         analytics = AnalyticsService(analytics_repository, references)
         retention = DataRetention(assessments, analytics)
@@ -410,7 +455,7 @@ class Runtime:
             database.analytics,
             database.questionnaires,
             transition_analytics_persisted=(
-                self._settings.storage_mode == ReplicationMode.AUTHORITATIVE.value
+                self._settings.storage_mode in ("local", ReplicationMode.AUTHORITATIVE.value)
             ),
         )
         dispatcher = Dispatcher(
@@ -418,6 +463,7 @@ class Runtime:
             analytics=database.analytics,
             data_rights=data_rights,
             privacy_contact=self._settings.privacy_contact,
+            data_location=self._settings.data_location,
             storage_mode=self._settings.storage_mode,
             admin_user_id=self._settings.admin_user_id,
             action_locks=UserActionLocks(),
@@ -438,19 +484,12 @@ class Runtime:
         await self._set_commands(bot)
         base_url = (self._settings.webhook_base_url or "").rstrip("/")
         await bot.set_webhook(
-            base_url + _WEBHOOK_PATH,
+            base_url + WEBHOOK_PATH,
             secret_token=self._settings.webhook_secret.get_secret_value(),
+            allowed_updates=list(UPDATE_TYPES),
+            drop_pending_updates=False,
         )
 
     @staticmethod
     async def _set_commands(bot: Bot) -> None:
-        await bot.set_my_commands(
-            [
-                BotCommand(command="test", description="Start or resume a Big Five test"),
-                BotCommand(command="results", description="Show your latest result"),
-                BotCommand(command="export", description="Download your stored data"),
-                BotCommand(command="delete_me", description="Delete your stored data"),
-                BotCommand(command="privacy", description="Read the privacy notice"),
-                BotCommand(command="help", description="Show available commands"),
-            ]
-        )
+        await bot.set_my_commands(list(COMMANDS))

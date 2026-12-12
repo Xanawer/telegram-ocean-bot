@@ -1,0 +1,209 @@
+{
+  "id": "ipip-ipc-32",
+  "version": "1.0.0",
+  "title": "Interpersonal Style",
+  "estimated_minutes": [
+    5,
+    8
+  ],
+  "source_urls": [
+    "https://ipip.ori.org/newIPIP-IPCSurvey.htm",
+    "https://ipip.ori.org/newIPIP-IPCScoringKey.htm",
+    "https://doi.org/10.1177/1073191109340382"
+  ],
+  "order_note": "IPIP-IPC, Markey & Markey (2009). Numbered survey order. All 32 items are positively keyed. The scale IDs are the eight published circumplex codes.",
+  "items": [
+    {
+      "id": "ipc-01",
+      "text": "Am quiet around strangers",
+      "trait": "FG",
+      "reverse": false
+    },
+    {
+      "id": "ipc-02",
+      "text": "Speak softly",
+      "trait": "HI",
+      "reverse": false
+    },
+    {
+      "id": "ipc-03",
+      "text": "Tolerate a lot from others",
+      "trait": "JK",
+      "reverse": false
+    },
+    {
+      "id": "ipc-04",
+      "text": "Am interested in people",
+      "trait": "LM",
+      "reverse": false
+    },
+    {
+      "id": "ipc-05",
+      "text": "Feel comfortable around people",
+      "trait": "NO",
+      "reverse": false
+    },
+    {
+      "id": "ipc-06",
+      "text": "Demand to be the center of interest",
+      "trait": "PA",
+      "reverse": false
+    },
+    {
+      "id": "ipc-07",
+      "text": "Cut others to pieces",
+      "trait": "BC",
+      "reverse": false
+    },
+    {
+      "id": "ipc-08",
+      "text": "Believe people should fend for themselves",
+      "trait": "DE",
+      "reverse": false
+    },
+    {
+      "id": "ipc-09",
+      "text": "Am a very private person",
+      "trait": "FG",
+      "reverse": false
+    },
+    {
+      "id": "ipc-10",
+      "text": "Let others finish what they are saying",
+      "trait": "HI",
+      "reverse": false
+    },
+    {
+      "id": "ipc-11",
+      "text": "Take things as they come",
+      "trait": "JK",
+      "reverse": false
+    },
+    {
+      "id": "ipc-12",
+      "text": "Reassure others",
+      "trait": "LM",
+      "reverse": false
+    },
+    {
+      "id": "ipc-13",
+      "text": "Start conversations",
+      "trait": "NO",
+      "reverse": false
+    },
+    {
+      "id": "ipc-14",
+      "text": "Do most of the talking",
+      "trait": "PA",
+      "reverse": false
+    },
+    {
+      "id": "ipc-15",
+      "text": "Contradict others",
+      "trait": "BC",
+      "reverse": false
+    },
+    {
+      "id": "ipc-16",
+      "text": "Don't fall for sob-stories",
+      "trait": "DE",
+      "reverse": false
+    },
+    {
+      "id": "ipc-17",
+      "text": "Don't talk a lot",
+      "trait": "FG",
+      "reverse": false
+    },
+    {
+      "id": "ipc-18",
+      "text": "Seldom toot my own horn",
+      "trait": "HI",
+      "reverse": false
+    },
+    {
+      "id": "ipc-19",
+      "text": "Think of others first",
+      "trait": "JK",
+      "reverse": false
+    },
+    {
+      "id": "ipc-20",
+      "text": "Inquire about others' well-being",
+      "trait": "LM",
+      "reverse": false
+    },
+    {
+      "id": "ipc-21",
+      "text": "Talk to a lot of different people at parties",
+      "trait": "NO",
+      "reverse": false
+    },
+    {
+      "id": "ipc-22",
+      "text": "Speak loudly",
+      "trait": "PA",
+      "reverse": false
+    },
+    {
+      "id": "ipc-23",
+      "text": "Snap at people",
+      "trait": "BC",
+      "reverse": false
+    },
+    {
+      "id": "ipc-24",
+      "text": "Don't put a lot of thought into things",
+      "trait": "DE",
+      "reverse": false
+    },
+    {
+      "id": "ipc-25",
+      "text": "Have little to say",
+      "trait": "FG",
+      "reverse": false
+    },
+    {
+      "id": "ipc-26",
+      "text": "Dislike being the center of attention",
+      "trait": "HI",
+      "reverse": false
+    },
+    {
+      "id": "ipc-27",
+      "text": "Seldom stretch the truth",
+      "trait": "JK",
+      "reverse": false
+    },
+    {
+      "id": "ipc-28",
+      "text": "Get along well with others",
+      "trait": "LM",
+      "reverse": false
+    },
+    {
+      "id": "ipc-29",
+      "text": "Love large parties",
+      "trait": "NO",
+      "reverse": false
+    },
+    {
+      "id": "ipc-30",
+      "text": "Demand attention",
+      "trait": "PA",
+      "reverse": false
+    },
+    {
+      "id": "ipc-31",
+      "text": "Have a sharp tongue",
+      "trait": "BC",
+      "reverse": false
+    },
+    {
+      "id": "ipc-32",
+      "text": "Am not interested in other people's problems",
+      "trait": "DE",
+      "reverse": false
+    }
+  ]
+}

@@ -24,6 +24,7 @@ from ocean_bot.application.data_rights import (
 )
 from ocean_bot.application.interactions import AssessmentInteraction
 from ocean_bot.domain.assessment import Assessment, AssessmentStatus, UserRecord
+from ocean_bot.domain.catalog import load_bundled_questionnaires
 from ocean_bot.domain.questionnaire import Item, Questionnaire, Trait
 from ocean_bot.infrastructure.database import (
     Base,
@@ -560,6 +561,38 @@ async def test_account_deletion_waits_for_in_flight_analytics_sync(tmp_path: Pat
     assert await stack.remote_analytics.get_event(event.event_id) is None
     assert await stack.outbox.pending_count() == 0
     await _dispose(stack)
+
+
+async def test_interpersonal_sync_preserves_scores_and_does_not_restore_cancelled_answers(
+    tmp_path: Path,
+) -> None:
+    stack = await _replicated_stack(tmp_path)
+    try:
+        forms = load_bundled_questionnaires()
+        form = forms["ipip-ipc-32"]
+        service = AssessmentService(stack.assessments, forms)
+        now = datetime.now(UTC)
+        await service.accept_terms(42, "en", now)
+        finished = await service.start(42, form.id, now)
+        for item in form.items:
+            await service.answer(42, finished.id, item.id, 4, now)
+        other = await service.start(42, form.id, now)
+        await service.answer(42, other.id, form.items[0].id, 5, now)
+        await stack.sync.run_once(now, force=True)
+        remote = AssessmentService(stack.remote_assessments, forms)
+        assert (await remote.get(42, other.id)).answered_count == 1
+        assert (await remote.get(42, finished.id)).scores == {
+            key: 4.0 for key in ("PA", "NO", "LM", "JK", "HI", "FG", "DE", "BC")
+        }
+        await service.cancel(42, other.id, now)
+        await service.delete_cancelled(42, other.id)
+        await stack.sync.run_once(now, force=True)
+        assert await stack.local_assessments.get_assessment(other.id) is None
+        assert await stack.remote_assessments.get_assessment(other.id) is None
+        assert [result.id for result in await remote.history(42)] == [finished.id]
+        assert await stack.outbox.pending_count() == 0
+    finally:
+        await _dispose(stack)
 
 
 async def test_result_deletion_waits_for_in_flight_assessment_sync(tmp_path: Path) -> None:

@@ -8,9 +8,13 @@ _PREFIXES = {
     "back": "b",
     "cancel": "c",
     "cancel.confirm": "ce",
+    "cancel.delete": "cd",
+    "cancel.keep": "ck",
+    "cancel.erase": "cx",
     "history.page": "history:page",
     "result.view": "result:view",
     "result.facets": "rf",
+    "result.examples": "re",
     "result.delete": "result:delete",
     "result.confirm": "result:confirm",
 }

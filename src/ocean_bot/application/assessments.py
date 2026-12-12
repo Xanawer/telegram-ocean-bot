@@ -247,6 +247,12 @@ class AssessmentService:
             raise StaleInput("Only completed results can be deleted individually")
         await self._repository.delete_assessment(assessment_id, telegram_user_id)
 
+    async def delete_cancelled(self, telegram_user_id: int, assessment_id: str) -> None:
+        stored = await self._owned_assessment(telegram_user_id, assessment_id)
+        if stored.assessment.status is not AssessmentStatus.CANCELLED:
+            raise StaleInput("Only a cancelled assessment can be discarded here")
+        await self._repository.delete_assessment(assessment_id, telegram_user_id)
+
     async def _reject_expired(self, stored: StoredAssessment, now: datetime) -> None:
         assessment = stored.assessment
         if self._is_expired(assessment, now):
